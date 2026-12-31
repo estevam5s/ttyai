@@ -54,6 +54,9 @@ export const Info = Schema.Struct({
           hidden: false,
           permissions: [
             { action: "*", resource: "*", effect: "allow" },
+            // A ttyai pergunta antes de mudar arquivo ou rodar comando.
+            { action: "edit", resource: "*", effect: "ask" },
+            { action: "shell", resource: "*", effect: "ask" },
             { action: "read", resource: "*.env", effect: "ask" },
             { action: "read", resource: "*.env.*", effect: "ask" },
             { action: "read", resource: "*.env.example", effect: "allow" },

@@ -15,6 +15,8 @@ import { useTheme } from "../context/theme"
 import { useUpdateNotification } from "../context/update-notification"
 import { useExit } from "../context/exit"
 import { FadeInText } from "../component/fade-in-text"
+import { Chuva, LogoVivo } from "../ttyai/desenho"
+import { Inicio } from "../ttyai/inicio"
 
 const placeholder = {
   normal: ["Resolva um TODO do projeto", "Que tecnologias este projeto usa?", "Conserte os testes que estão falhando"],
@@ -89,6 +91,7 @@ export function Home() {
         paddingLeft={dimensions().width < 44 ? 1 : 2}
         paddingRight={dimensions().width < 44 ? 1 : 2}
       >
+        <Chuva />
         <box flexGrow={1} minHeight={0} />
         <box height={3} minHeight={0} flexShrink={1} />
         <box
@@ -97,13 +100,16 @@ export function Home() {
             setLogoWidth(this.width)
           }}
         >
-          <Logo />
+          <Show when={dimensions().width >= 44 && dimensions().height >= 12} fallback={<Logo />}>
+            <LogoVivo />
+          </Show>
         </box>
         <box height={1} flexShrink={0} />
         <UpdateNotification width={logoWidth()} />
         <box width="100%" maxWidth={75} zIndex={1000} paddingTop={1} flexShrink={0} position="relative">
           <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
         </box>
+        <Inicio campo={ref()} />
         <box flexGrow={1} minHeight={0} />
       </box>
       <box width="100%" flexShrink={0}>

@@ -411,7 +411,7 @@ function runEdit(p: ToolProps): ToolInline {
   const file = list<PatchFile>(p.metadata.files)[0]
   return {
     icon: "←",
-    title: `Editou ${displayPath(p, p.input.path)}`,
+    title: `Editar ${displayPath(p, p.input.path)}`,
     mode: "block",
     body: file?.patch ?? p.metadata.diff,
   }

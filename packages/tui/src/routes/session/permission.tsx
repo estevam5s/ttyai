@@ -515,7 +515,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
     bindings: [...(props.escapeKey ? ["app.exit"] : []), ...(props.fullscreen ? ["permission.prompt.fullscreen"] : [])],
   }))
 
-  const hint = createMemo(() => (store.expanded ? "minimize" : "fullscreen"))
+  const hint = createMemo(() => (store.expanded ? "reduzir" : "tela cheia"))
   useRenderer()
 
   const content = () => (

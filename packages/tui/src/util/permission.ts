@@ -35,7 +35,7 @@ export function permissionPresentation(
     const diff = text(first.patch) || text(first.diff) || text(metadata.diff) || undefined
     return {
       icon: "→",
-      title: `Editou ${formatPath(file)}`,
+      title: `Editar ${formatPath(file)}`,
       lines: [],
       diff,
       patch: diff ? undefined : text(input.patchText) || undefined,

@@ -161,4 +161,23 @@ await ponto("packages/tui/src/component/logo.tsx", "export function Logo() {", '
   const a = "packages/cli/test/auth-login-choices.test.ts"
   await gravar(a, (await ler(a)).replaceAll('category: "Popular"', 'category: "Populares"').replaceAll('category: "Services"', 'category: "Serviços"'))
 }
+// Pergunta antes de mudar arquivo ou rodar comando
+await ponto("packages/schema/src/agent.ts", '            { action: "*", resource: "*", effect: "allow" },\n', '            { action: "*", resource: "*", effect: "allow" },\n            // A ttyai pergunta antes de mudar arquivo ou rodar comando.\n            { action: "edit", resource: "*", effect: "ask" },\n            { action: "shell", resource: "*", effect: "ask" },\n')
+await ponto("packages/core/src/plugin/agent.ts", '{ action: "shell", resource: "*", effect: "allow" },', '{ action: "shell", resource: "*", effect: "ask" },')
+// Tela inicial viva e Central (código próprio em packages/tui/src/ttyai)
+const casa = "packages/tui/src/routes/home.tsx"
+await ponto(casa, 'import { FadeInText } from "../component/fade-in-text"\n', 'import { FadeInText } from "../component/fade-in-text"\nimport { Chuva, LogoVivo } from "../ttyai/desenho"\nimport { Inicio } from "../ttyai/inicio"\n')
+await ponto(casa, '        <box flexGrow={1} minHeight={0} />\n        <box height={3}', '        <Chuva />\n        <box flexGrow={1} minHeight={0} />\n        <box height={3}')
+await ponto(casa, '          <Logo />\n        </box>', '          <Show when={dimensions().width >= 44 && dimensions().height >= 12} fallback={<Logo />}>\n            <LogoVivo />\n          </Show>\n        </box>')
+await ponto(casa, 'disabled={forms().length > 0} />\n        </box>\n', 'disabled={forms().length > 0} />\n        </box>\n        <Inicio campo={ref()} />\n')
+await ponto("packages/tui/src/plugin/builtins.ts", 'import Latex from', 'import Central from "../ttyai/central"\nimport Latex from')
+await ponto("packages/tui/src/plugin/builtins.ts", '  Stats,\n  Merman', '  Stats,\n  Central,\n  Merman')
+// Restos em inglês
+await ponto("packages/tui/src/routes/session/activity-summary.ts", ".map(([name, count]) => `${count} ${name}${count === 1 ? \"\" : \"s\"}`)", ".map(([name, count]) => `${count} ${NOMES[name as keyof typeof NOMES][count === 1 ? 0 : 1]}`)")
+await ponto("packages/tui/src/routes/session/activity-summary.ts", "const noun = name === \"shell\" ? \"command\" : name === \"execute\" ? \"code\" : name", "const noun = name === \"shell\" ? \"comando\" : name === \"execute\" ? \"código\" : ({ edit: \"edição\", write: \"escrita\", read: \"leitura\", patch: \"edição\" } as Record<string, string>)[name] ?? name")
+await ponto("packages/tui/src/routes/session/activity-summary.ts", "type Item = {\n", "const NOMES = {\n  command: [\"comando\", \"comandos\"],\n  edit: [\"edição\", \"edições\"],\n  thought: [\"pensamento\", \"pensamentos\"],\n  read: [\"leitura\", \"leituras\"],\n  tool: [\"ferramenta\", \"ferramentas\"],\n  instruction: [\"instrução\", \"instruções\"],\n} as const\n\ntype Item = {\n")
+await ponto("packages/tui/src/component/dialog-go-upsell.tsx", "\"dismiss\"", "\"agora não\"")
+await ponto("packages/tui/src/component/dialog-go-upsell.tsx", "\"subscribe\"", "\"conhecer\"")
+await ponto("packages/tui/src/feature-plugins/sidebar/context.tsx", "value().tokens.toLocaleString()", "value().tokens.toLocaleString(\"pt-BR\")")
+await ponto("packages/tui/src/routes/session/permission.tsx", 'store.expanded ? "minimize" : "fullscreen"', 'store.expanded ? "reduzir" : "tela cheia"')
 console.log("marca aplicada")

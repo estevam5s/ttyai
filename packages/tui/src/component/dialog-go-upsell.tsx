@@ -22,7 +22,7 @@ import { DialogModel } from "./dialog-model"
 import "./go-upsell-art"
 
 export const GO_URL = "https://opencode.ai/go"
-const ACTIONS = ["não mostrar de novo", "dismiss", "subscribe"] as const
+const ACTIONS = ["não mostrar de novo", "agora não", "conhecer"] as const
 type Action = (typeof ACTIONS)[number]
 type IntegrationAttempt = IntegrationOauthConnectOutput["data"]
 const OAUTH_CODE = /[A-Z0-9]{4}-[A-Z0-9]{4,5}/
@@ -50,7 +50,7 @@ export function DialogGoUpsell(props: {
   const short = () => dimensions().height < 22
   const compact = () => short() || dimensions().height < (narrow() ? 26 : 22)
   const animate = () => (config.animations ?? true) && !compact()
-  const [selected, setSelected] = createSignal<Action>("subscribe")
+  const [selected, setSelected] = createSignal<Action>("conhecer")
   const [anchor, setAnchor] = createSignal<Renderable>()
   // Text sits on a translucent panel so the rings stay legible behind it.
   const textBg = () => {
@@ -68,7 +68,7 @@ export function DialogGoUpsell(props: {
   })
 
   const run = (action: Action) => {
-    if (action === "subscribe") {
+    if (action === "conhecer") {
       Open.openUrl(GO_URL).catch(() => {})
       dialog.replace(() => <DialogGoUpsellConnect canContinue={props.canContinue} onSubscribed={props.onSubscribe} />)
       return
@@ -104,7 +104,7 @@ export function DialogGoUpsell(props: {
         fg={
           selected() === action
             ? theme.text.action.primary.focused
-            : action === "subscribe"
+            : action === "conhecer"
               ? theme.text.base
               : theme.text.muted
         }
@@ -185,7 +185,7 @@ export function DialogGoUpsell(props: {
           <box flexDirection="row" justifyContent="space-between" flexShrink={0}>
             {button("não mostrar de novo")}
             <box flexDirection="row" gap={1}>
-              <For each={["dismiss", "subscribe"] as const}>{(action) => button(action)}</For>
+              <For each={["agora não", "conhecer"] as const}>{(action) => button(action)}</For>
             </box>
           </box>
         </Show>

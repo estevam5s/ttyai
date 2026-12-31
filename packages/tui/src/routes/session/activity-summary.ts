@@ -10,6 +10,15 @@ import { instructionPaths, type PartRef, type SessionEntry, type SessionNode } f
 import { reasoningContent } from "./message-parts"
 import { resolvePart } from "./rows"
 
+const NOMES = {
+  command: ["comando", "comandos"],
+  edit: ["edição", "edições"],
+  thought: ["pensamento", "pensamentos"],
+  read: ["leitura", "leituras"],
+  tool: ["ferramenta", "ferramentas"],
+  instruction: ["instrução", "instruções"],
+} as const
+
 type Item = {
   message: SessionMessageAssistant
   part: SessionMessageAssistantReasoning | SessionMessageAssistantTool
@@ -51,7 +60,7 @@ export function summarizeActivity(
 export function busyLabel(part: Item["part"]) {
   if (part.type === "reasoning") return "Pensando…"
   const name = canonicalToolName(part.name)
-  const noun = name === "shell" ? "command" : name === "execute" ? "code" : name
+  const noun = name === "shell" ? "comando" : name === "execute" ? "código" : ({ edit: "edição", write: "escrita", read: "leitura", patch: "edição" } as Record<string, string>)[name] ?? name
   return `${part.state.status === "streaming" ? "Preparando" : "Rodando"} ${noun}…`
 }
 
@@ -97,7 +106,7 @@ export function activitySummary(
   return {
     label: Object.entries(counts)
       .filter(([, count]) => count > 0)
-      .map(([name, count]) => `${count} ${name}${count === 1 ? "" : "s"}`)
+      .map(([name, count]) => `${count} ${NOMES[name as keyof typeof NOMES][count === 1 ? 0 : 1]}`)
       .join(", "),
     active: items.some((item) => isActive(item, closed, running)),
   }

@@ -17,6 +17,8 @@ import opencodeContent from "./skill/opencode.md" with { type: "text" }
 import reportContent from "./skill/report.md" with { type: "text" }
 import apiContent from "./skill/opencode-api.md" with { type: "text" }
 import { files } from "./skill/opencode/api.js"
+import aftContent from "./skill/aft.md" with { type: "text" }
+import { files as aftFiles } from "./skill/aft.js"
 
 export const OpencodeContent = opencodeContent
 export const ReportContent = reportContent
@@ -25,6 +27,9 @@ export const OpencodeDescription =
   "Use this skill for any question about ttyai itself, including how ttyai works, using or configuring it, migrating from V1 to V2, troubleshooting it, developing plugins or integrations, using the ttyai SDK, clients, server, or API, and contributing to the ttyai codebase. Also use it for ttyai agents, commands, skills, tools, permissions, MCP servers, providers, models, themes, keybinds, formatters, the CLI, TUI, desktop app, and web app."
 const REPORT_DESCRIPTION =
   "Use when the user wants to report an opencode issue or bug. Collect standard diagnostics, add user-specific reproduction context, and publish the issue with GitHub CLI."
+
+export const AftDescription =
+  "Tudo sobre a Aft, linguagem de programação com arquivos `.aft`. Use para explicar, escrever, testar e consertar código Aft; quando houver um `aft.toml`, os módulos `Arcane.*`, o Kiln, a Fachada, a Vitrine, o Crucible, o comando `aft` ou um erro `AFT0000`; e em qualquer pergunta sobre a Aft. A Aft não é Python: leia antes de escrever."
 
 export const Plugin = define({
   id: "opencode.skill",
@@ -56,6 +61,16 @@ export const Plugin = define({
           content: api ? OpencodeContent.replace("## [Client]", `${apiContent}\n## [Client]`) : OpencodeContent,
         }),
         api ? files : undefined,
+      )
+      editor.add(
+        Skill.Info.make({
+          id: Skill.ID.make("aft"),
+          name: Skill.Name.make("Aft"),
+          description: AftDescription,
+          path: AbsolutePath.make("skill://aft/SKILL.md"),
+          content: aftContent,
+        }),
+        aftFiles,
       )
       editor.add(
         Skill.Info.make({

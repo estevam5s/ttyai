@@ -72,11 +72,11 @@ describe("CommandPlugin.Plugin", () => {
 
       expect(yield* command.get("init")).toMatchObject({
         name: "init",
-        description: "guided AGENTS.md setup",
+        description: "prepara o AGENTS.md do projeto com você",
       })
       expect(yield* command.get("review")).toMatchObject({
         name: "review",
-        description: "review changes [commit|branch|pr], defaults to uncommitted",
+        description: "revisa mudanças [commit|branch|pr]; sem nada, as que estão sem commit",
       })
       yield* command.execute({
         name: "init",

@@ -22,6 +22,8 @@ export default Runtime.handler(
         .map((model) => `${model.providerID}/${model.id}`)
         .toSorted((a, b) => a.localeCompare(b))
       if (models.length > 0) process.stdout.write(models.join(EOL) + EOL)
+      // Pela saída de erro, para não atrapalhar quem lê a lista por programa.
+      else process.stderr.write(`Nenhum modelo ligado ainda.${EOL}  ttyai local baixar   um modelo neste computador, sem chave${EOL}  ttyai auth login     com a chave de um provedor${EOL}`)
     },
     Effect.catchTag("PluginsNotLoadedError", reportPluginsNotLoaded),
   ),

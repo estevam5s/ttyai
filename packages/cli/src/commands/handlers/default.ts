@@ -16,6 +16,7 @@ import { Service } from "@opencode/client/effect/service"
 import { OpenCode } from "@opencode/client/promise"
 import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
+import { carregando } from "../../ttyai-carregando"
 
 export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
@@ -46,6 +47,8 @@ export default Runtime.handler(Commands, (input) =>
       Effect.forever,
       Effect.forkScoped,
     )
+    let apaga = () => {}
+    yield* Effect.addFinalizer(() => Effect.sync(() => apaga()))
     const server = yield* ServerConnection.resolve({
       server: requestedServer,
       standalone: input.standalone,
@@ -53,10 +56,10 @@ export default Runtime.handler(Commands, (input) =>
       onStart: (reason, previousVersion) => {
         Queue.offerUnsafe(serviceStarts, { reason, previousVersion })
         if (reason === "version-mismatch" && preflight.begin(previousVersion)) return
-        process.stderr.write(
+        apaga = carregando(
           reason === "version-mismatch"
-            ? "Reiniciando o servidor em segundo plano (versão diferente)...\n"
-            : "Iniciando o servidor em segundo plano...\n",
+            ? "Reiniciando o servidor em segundo plano (versão diferente)..."
+            : "Iniciando o servidor em segundo plano...",
         )
       },
     }).pipe(
@@ -109,6 +112,7 @@ export default Runtime.handler(Commands, (input) =>
     const service = server.service
     const channel = process.env.OPENCODE_TUI_CHANNEL ?? OPENCODE_CHANNEL
     const { run } = yield* Effect.promise(() => import("@opencode/tui"))
+    apaga()
     yield* run({
       app: {
         name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,

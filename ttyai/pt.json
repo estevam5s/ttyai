@@ -1648,5 +1648,7 @@
  "No worktree directory returned": "Nenhuma pasta de worktree foi criada",
  "The server at {0} does not support heap dumps. Update and restart it first.": "O servidor em {0} não grava a memória. Atualize e reinicie antes.",
  "; it is online": "; ela está ligada",
- "; it is {0}": "; ela está {0}"
+ "; it is {0}": "; ela está {0}",
+ "Connect a provider": "Conecte uma conta ou um modelo",
+ "No provider selected": "Nenhum modelo escolhido"
 }

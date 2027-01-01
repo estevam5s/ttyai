@@ -9,7 +9,7 @@ const NADA = RGBA.fromValues(0, 0, 0, 0)
 export const LACA = RGBA.fromHex("#ff6a4a")
 const GLIFOS = Array.from("アイウエオカキクケコサシスセソ01{}[]<>/$#*+=;:")
 
-type Op = RenderableOptions<Renderable> & { fundo?: RGBA; tinta?: RGBA; animado?: boolean }
+type Op = RenderableOptions<Renderable> & { fundo?: RGBA; tinta?: RGBA; animado?: boolean; so_mascara?: boolean }
 
 /** Chuva de código, bem apagada, atrás da tela inicial. Para sozinha quando as animações estão desligadas. */
 class ChuvaRenderable extends Renderable {
@@ -36,10 +36,9 @@ class ChuvaRenderable extends Renderable {
     this.requestRender()
   }
   protected override renderSelf(b: OptimizedBuffer) {
-    // Fica nas laterais: no meio estão o logo, o campo e as conversas.
-    const meio = this.width / 2
+    // Fica à direita: à esquerda estão o cabeçalho, o campo e as conversas.
     for (const g of this.gotas) {
-      if (Math.abs(g.x - meio) < 42) continue
+      if (g.x < 100) continue
       const topo = Math.floor(g.y)
       for (let i = 0; i < g.n; i++) {
         const y = topo - i
@@ -54,6 +53,7 @@ class ChuvaRenderable extends Renderable {
 
 const LARG = Math.max(...logo.left.map((l) => l.length)) + 1 + Math.max(...logo.right.map((l) => l.length))
 const ALT = logo.left.length
+const MASC = Math.max(...logo.left.map((l) => l.length))
 
 /** O ninja entra coluna por coluna, pisca e recebe um brilho de tempos em tempos. */
 class LogoVivoRenderable extends Renderable {
@@ -61,14 +61,17 @@ class LogoVivoRenderable extends Renderable {
   private _fundo = NADA
   private _tinta = LACA
   private _animado = true
+  private soMascara = false
   constructor(ctx: RenderContext, o: Op) {
     super(ctx, { ...o, width: LARG, height: ALT })
+    if (o.so_mascara) this.so_mascara = true
     if (o.fundo) this._fundo = o.fundo
     if (o.tinta) this._tinta = o.tinta
     this.animado = o.animado ?? true
   }
   set fundo(v: RGBA) { this._fundo = v; this.requestRender() }
   set tinta(v: RGBA) { this._tinta = v; this.requestRender() }
+  set so_mascara(v: boolean) { this.soMascara = v; this.width = v ? MASC : LARG; this.requestRender() }
   set animado(v: boolean) { this._animado = v; this.animationFps = v ? 24 : undefined; this.requestRender() }
   protected override onAnimationTick(d: number) { this.t += d; this.requestRender() }
   protected override renderSelf(b: OptimizedBuffer) {
@@ -78,7 +81,7 @@ class LogoVivoRenderable extends Renderable {
     const piscando = this._animado && t > 1200 && t % 3700 > 3560
     const meio = logo.left[0]!.length
     for (let y = 0; y < ALT; y++) {
-      const linha = logo.left[y]!.padEnd(meio) + " " + (logo.right[y] ?? "")
+      const linha = logo.left[y]!.padEnd(meio) + (this.soMascara ? "" : " " + (logo.right[y] ?? ""))
       for (let x = 0; x < linha.length; x++) {
         if (x > frente) break
         let c = linha[x]!
@@ -119,4 +122,11 @@ export function LogoVivo() {
   const tema = useTheme()
   const c = useConfig()
   return <logo_vivo fundo={tema.background.base} tinta={tema.text.base} animado={c.data.animations ?? true} />
+}
+
+/** Só a máscara, para o cabeçalho. */
+export function Mascara() {
+  const tema = useTheme()
+  const c = useConfig()
+  return <logo_vivo so_mascara fundo={tema.background.base} tinta={tema.text.base} animado={c.data.animations ?? true} />
 }

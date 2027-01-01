@@ -54,7 +54,7 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
               ✕
             </text>
           </box>
-          <text fg={props.context.theme.text.muted}>Há modelos grátis de terceiros para você começar já.</text>
+          <text fg={props.context.theme.text.muted}>Sem chave: saia e rode ttyai local baixar. O modelo roda neste computador.</text>
           <text fg={props.context.theme.text.muted}>
             Conecte mais de 75 provedores para usar outros modelos, como Claude, GPT e Gemini
           </text>
@@ -66,7 +66,7 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
             onMouseUp={() => props.context.keymap.dispatch("provider.connect")}
           >
             <text fg={props.context.theme.text.base}>Conectar provedor</text>
-            <text fg={props.context.theme.text.muted}>/connect</text>
+            <text fg={props.context.theme.text.muted}>/conectar</text>
           </box>
         </box>
       </box>

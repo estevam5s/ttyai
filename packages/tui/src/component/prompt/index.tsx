@@ -15,7 +15,6 @@ import { useLocal } from "../../context/local"
 import { useTheme, useThemes } from "../../context/theme"
 import { tint } from "../../theme/color"
 import { createAnimatable, tween } from "../../ui/animation"
-import { EmptyBorder, SplitBorder } from "../../ui/border"
 import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
@@ -175,7 +174,7 @@ export function PromptInterruptStatus(props: {
     <text fg={props.armed ? armedColor() : props.text} wrapMode="none" truncate flexShrink={1}>
       esc{" "}
       <span style={{ fg: props.armed ? armedColor() : props.subdued }}>
-        {props.armed ? "de novo para interromper" : "interrupt"}
+        {props.armed ? "de novo para interromper" : "interrompe"}
       </span>
     </text>
   )
@@ -1817,7 +1816,6 @@ export function Prompt(props: PromptProps) {
   createEffect(() => {
     if (agentLabel()) revealedPromptMetadata.add(local)
   })
-  const borderHighlight = createMemo(() => tint(theme.border.base, highlight(), agentMetaAlpha()))
   const paneWidth = () => props.width ?? dimensions().width
   const footerInput = () => ({
     sessionID: props.sessionID,
@@ -1889,29 +1887,18 @@ export function Prompt(props: PromptProps) {
   })
   const maxHeight = createMemo(() => Math.max(6, Math.floor(dimensions().height / 3)))
 
-  const promptBg = createMemo(() => theme.decrease(theme.background.raised.base))
 
   return (
     <>
       <box ref={(r: BoxRenderable) => (anchor = r)} visible={props.visible !== false} width="100%">
+        {/* O campo fica entre duas linhas, com a seta na frente. O modo e o modelo vão embaixo. */}
         <box
           width="100%"
-          border={["left"]}
-          borderColor={borderHighlight()}
-          customBorderChars={{
-            ...SplitBorder.customBorderChars,
-            bottomLeft: "╹",
-          }}
+          border={["top", "bottom"]}
+          borderStyle="single"
+          borderColor={store.mode === "shell" ? highlight() : theme.border.base}
         >
-          <box
-            paddingLeft={paneWidth() < 44 ? 1 : 2}
-            paddingRight={paneWidth() < 44 ? 1 : 2}
-            paddingTop={1}
-            flexShrink={0}
-            backgroundColor={promptBg()}
-            flexGrow={1}
-            width="100%"
-          >
+          <box paddingLeft={1} paddingRight={1} flexShrink={0} flexGrow={1} width="100%">
             <Show when={richMedia() && config.prompt?.image_preview !== false && draftMedia().length > 0}>
               <box
                 width="100%"
@@ -1997,8 +1984,12 @@ export function Prompt(props: PromptProps) {
                 </Show>
               </box>
             </Show>
+            <box flexDirection="row" width="100%" gap={1}>
+            <text flexShrink={0} fg={highlight()}>{store.mode === "shell" ? "!" : "❯"}</text>
             <textarea
-              width="100%"
+              flexGrow={1}
+              flexShrink={1}
+              minWidth={0}
               placeholder={placeholderText()}
               placeholderColor={theme.text.muted}
               textColor={muted() ? theme.text.muted : theme.text.base}
@@ -2090,51 +2081,26 @@ export function Prompt(props: PromptProps) {
               cursorColor={disabled() ? theme.background.raised.base : theme.text.base}
               syntaxStyle={syntax()}
             />
-            <box flexDirection="row" flexShrink={0} paddingTop={1} gap={1} justifyContent="space-between">
-              <PromptMetadataRow
-                mode={store.mode}
-                agent={agentLabel()}
-                auto={local.permission.mode === "autoaccept"}
-                model={promptDisplay().modelLabel}
-                provider={promptDisplay().providerLabel}
-                variant={promptDisplay().variant}
-                limit={limit()}
-                muted={!!muted()}
-                highlight={highlight()}
-                agentAlpha={agentMetaAlpha()}
-                modelAlpha={modelMetaAlpha()}
-                variantAlpha={variantMetaAlpha()}
-              />
             </box>
           </box>
         </box>
-        <box
-          height={1}
-          border={["left"]}
-          borderColor={borderHighlight()}
-          customBorderChars={{
-            ...EmptyBorder,
-            vertical: promptBg().a !== 0 ? "╹" : " ",
-          }}
-        >
-          <box
-            height={1}
-            border={["bottom"]}
-            borderColor={promptBg()}
-            customBorderChars={
-              promptBg().a !== 0
-                ? {
-                    ...EmptyBorder,
-                    horizontal: "▀",
-                  }
-                : {
-                    ...EmptyBorder,
-                    horizontal: " ",
-                  }
-            }
+        <box flexDirection="row" flexShrink={0} paddingLeft={1} paddingRight={1} gap={1} justifyContent="space-between">
+          <PromptMetadataRow
+            mode={store.mode}
+            agent={agentLabel()}
+            auto={local.permission.mode === "autoaccept"}
+            model={promptDisplay().modelLabel}
+            provider={promptDisplay().providerLabel}
+            variant={promptDisplay().variant}
+            limit={limit()}
+            muted={!!muted()}
+            highlight={highlight()}
+            agentAlpha={agentMetaAlpha()}
+            modelAlpha={modelMetaAlpha()}
+            variantAlpha={variantMetaAlpha()}
           />
         </box>
-        <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
+        <box width="100%" flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
           <Slot path="prompt.footer" input={footerInput()}>
             <Slot path="prompt.footer.status" input={footerInput()}>
               <box

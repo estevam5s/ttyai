@@ -62,7 +62,7 @@ test("/diff focuses the production session panel without sending typing to the p
 
 test("repeated fullscreen toggles retain the viewer, transcript, scroll, and reviewed files", async () => {
   await using state = await tmpdir()
-  await using setup = await createSessionFixture(state.path)
+  await using setup = await createSessionFixture(state.path, { height: 24 })
   await ready(setup)
   const prompt = editor(setup)
   const transcript = node(setup, "msg_panel_11")
@@ -552,6 +552,7 @@ async function createSessionFixture(
   state: string,
   input: {
     width?: number
+    height?: number
     tabs?: Config.Info["tabs"]
     diffs?: Config.Info["diffs"]
     keybinds?: Config.Info["keybinds"]
@@ -602,7 +603,7 @@ async function createSessionFixture(
   }
   const setup = await createAppFixture({
     width: input.width ?? 160,
-    height: 36,
+    height: input.height ?? 36,
     state,
     args: { sessionID: session.id },
     config: {

@@ -1294,14 +1294,14 @@ export function Session(props: {
       title: "Meia página acima",
       group: "Sessão",
       palette: undefined,
-      run: () => moveTranscript(-scroll.height / 2),
+      run: () => moveTranscript(-Math.floor(scroll.height / 2)),
     },
     {
       id: "session.half.page.down",
       title: "Meia página abaixo",
       group: "Sessão",
       palette: undefined,
-      run: () => moveTranscript(scroll.height / 2),
+      run: () => moveTranscript(Math.floor(scroll.height / 2)),
     },
   ]
 
@@ -3074,9 +3074,6 @@ function UserMessage(props: { message: SessionMessageUser }) {
   return (
     <Show when={props.message.text.trim() || files().length || skills().length}>
       <box
-        border={["left"]}
-        borderColor={delivery() ? theme.border.base : color()}
-        customBorderChars={SplitBorder.customBorderChars}
         backgroundColor={ctx.raised?.() ? theme.decrease(theme.background.raised.base) : theme.background.raised.base}
       >
         <Show when={richMedia()} fallback={<SessionImages images={images()} paddingLeft={2} />}>
@@ -3113,10 +3110,8 @@ function UserMessage(props: { message: SessionMessageUser }) {
             const messageID = props.message.id
             dialog.replace(() => <DialogMessage messageID={messageID} sessionID={ctx.sessionID} />)
           }}
-          paddingTop={1}
-          paddingBottom={1}
-          paddingLeft={2}
-          paddingRight={2}
+          paddingLeft={1}
+          paddingRight={1}
           backgroundColor={
             ctx.raised?.()
               ? hover()
@@ -3128,10 +3123,15 @@ function UserMessage(props: { message: SessionMessageUser }) {
           }
           flexShrink={0}
         >
-          <FindText
-            part={{ messageID: props.message.id, partID: "message", text: props.message.text }}
-            fg={theme.text.base}
-          />
+          <box flexDirection="row" gap={1}>
+            <text flexShrink={0} fg={delivery() ? theme.text.muted : color()}>❯</text>
+            <box flexGrow={1} flexShrink={1} minWidth={0}>
+              <FindText
+                part={{ messageID: props.message.id, partID: "message", text: props.message.text }}
+                fg={theme.text.base}
+              />
+            </box>
+          </box>
           <Show when={skills().length}>
             <box flexDirection="row" paddingTop={1} gap={1} flexWrap="wrap">
               <For each={skills()}>

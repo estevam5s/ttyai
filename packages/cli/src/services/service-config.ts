@@ -76,9 +76,15 @@ export function defaultPort(channel = OPENCODE_CHANNEL, platform = process.platf
   return port
 }
 
+// Com a porta de fábrica ocupada por outro programa (outra conta do computador, uma cópia de teste), cada instalação
+// passa para uma porta própria. É sempre a mesma, para dois inícios ao mesmo tempo disputarem um lugar só.
+export function sparePort(file: string) {
+  return 20_000 + (Number.parseInt(Hash.fast(file).slice(0, 8), 16) % 10_000)
+}
+
 function channelPort(channel: string) {
-  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0xc0de
-  if (channel === "local") return 0xc0df
+  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0x77a1
+  if (channel === "local") return 0x77a2
   return 10_000 + (Number.parseInt(Hash.fast(channel).slice(0, 8), 16) % 50_000)
 }
 

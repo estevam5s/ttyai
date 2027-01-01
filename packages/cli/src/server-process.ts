@@ -71,9 +71,20 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const config = options.mode === "service" ? yield* ServiceConfig.read() : {}
       const hostname = options.hostname ?? config.hostname ?? "127.0.0.1"
       const port = options.port ?? config.port ?? (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
+      // Só a porta de fábrica pode ceder o lugar; a que a pessoa escolheu é respeitada.
+      const spare =
+        registrationFile !== undefined && options.port === undefined && config.port === undefined
+          ? ServiceConfig.sparePort(registrationFile)
+          : undefined
       const findIncumbent =
         registrationFile !== undefined && port !== undefined
-          ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
+          ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) }).pipe(
+              Effect.flatMap((found) =>
+                found !== undefined || spare === undefined
+                  ? Effect.succeed(found)
+                  : Service.incumbent({ file: registrationFile, url: serviceURL(hostname, spare) }),
+              ),
+            )
           : undefined
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
       // Older Desktop builds launch the service without its saved environment. This covers variables read at runtime;
@@ -99,7 +110,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const instanceID = randomUUID()
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
-      const launch = start(
+      const launchOn = (port: number | undefined) => start(
         {
           app: {
             name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
@@ -179,6 +190,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         transform,
         () => remote.urls,
       )
+      const launch = launchOn(port)
       const server = yield* launch.pipe(
         Effect.catch((error) => {
           if (findIncumbent === undefined || !addressInUse(error)) return Effect.fail(error)
@@ -186,6 +198,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             const bindTimeout = process.env.OPENCODE_TEST_HOME
               ? Number(process.env.OPENCODE_SERVICE_BIND_TIMEOUT_MS)
               : Number.NaN
+            const moveAt = Date.now() + 1_500
             const deadline = Date.now() + (Number.isFinite(bindTimeout) && bindTimeout > 0 ? bindTimeout : 15_000)
             while (Date.now() < deadline) {
               const found = yield* findIncumbent.pipe(Effect.timeoutOption(deadline - Date.now()))
@@ -193,7 +206,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               yield* Effect.sleep("100 millis")
               if (Date.now() >= deadline) break
               // Failed binds close their scope; a successful bind may take longer than this window to boot.
-              const server = yield* launch.pipe(Effect.catchIf(addressInUse, () => Effect.void))
+              const attempt = spare !== undefined && Date.now() >= moveAt ? launchOn(spare) : launch
+              const server = yield* attempt.pipe(Effect.catchIf(addressInUse, () => Effect.void))
               if (server !== undefined) return server
             }
             const owner = port === undefined ? undefined : yield* PortOwner.describe(port, hostname)

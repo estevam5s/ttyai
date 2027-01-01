@@ -64,7 +64,7 @@ export function DialogFreeModels(props: {
         },
         {
           command: "model.dialog.favorite",
-          title: (option) => (isFavorite(option?.value) ? "unfavorite" : "favorite"),
+          title: (option) => (isFavorite(option?.value) ? "tirar dos favoritos" : "favoritar"),
           onTrigger: (option) => local.model.toggleFavorite(option.value),
         },
       ]}

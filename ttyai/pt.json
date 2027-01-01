@@ -1048,7 +1048,7 @@
  "spent": "gastos",
  "subagents": "subagentes",
  "Getting started": "Para começar",
- "OpenCode includes free models so you can start immediately.": "Há modelos grátis de terceiros para você começar já.",
+ "OpenCode includes free models so you can start immediately.": "Sem chave: saia e rode ttyai local baixar. O modelo roda neste computador.",
  "Connect from 75+ providers to use other models, including Claude, GPT, Gemini etc": "Conecte mais de 75 provedores para usar outros modelos, como Claude, GPT e Gemini",
  "Connect provider": "Conectar provedor",
  "Limit": "Limite",

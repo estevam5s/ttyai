@@ -1,6 +1,5 @@
 import { Prompt, type PromptRef } from "../component/prompt"
 import { createEffect, createMemo, createSignal, onMount, Show, untrack } from "solid-js"
-import { Logo } from "../component/logo"
 import { useArgs } from "../context/args"
 import { useRouteData } from "../context/route"
 import { usePromptRef } from "../context/prompt"
@@ -15,8 +14,8 @@ import { useTheme } from "../context/theme"
 import { useUpdateNotification } from "../context/update-notification"
 import { useExit } from "../context/exit"
 import { FadeInText } from "../component/fade-in-text"
-import { Chuva, LogoVivo } from "../ttyai/desenho"
-import { Inicio } from "../ttyai/inicio"
+import { Chuva } from "../ttyai/desenho"
+import { Cabecalho, Inicio, SemModelo } from "../ttyai/inicio"
 
 const placeholder = {
   normal: ["Resolva um TODO do projeto", "Que tecnologias este projeto usa?", "Conserte os testes que estão falhando"],
@@ -34,7 +33,6 @@ export function Home() {
   const data = useData()
   const location = useLocation()
   const dimensions = useTerminalDimensions()
-  const [logoWidth, setLogoWidth] = createSignal(0)
   // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
   const currentLocation = () => route.location ?? data.location.default()
   const forms = createMemo(() => data.session.form.list("global", currentLocation()) ?? [])
@@ -85,28 +83,17 @@ export function Home() {
 
   return (
     <>
-      <box
-        flexGrow={1}
-        alignItems="center"
-        paddingLeft={dimensions().width < 44 ? 1 : 2}
-        paddingRight={dimensions().width < 44 ? 1 : 2}
-      >
-        <Chuva />
-        <box flexGrow={1} minHeight={0} />
-        <box height={3} minHeight={0} flexShrink={1} />
-        <box
-          flexShrink={0}
-          onSizeChange={function () {
-            setLogoWidth(this.width)
-          }}
-        >
-          <Show when={dimensions().width >= 44 && dimensions().height >= 12} fallback={<Logo />}>
-            <LogoVivo />
-          </Show>
-        </box>
+      <box flexGrow={1} paddingLeft={1} paddingRight={1} paddingTop={dimensions().height >= 16 ? 1 : 0}>
+        <Show when={dimensions().width >= 110}>
+          <Chuva />
+        </Show>
+        <Show when={dimensions().height >= 12} fallback={<box height={0} />}>
+          <Cabecalho />
+        </Show>
         <box height={1} flexShrink={0} />
-        <UpdateNotification width={logoWidth()} />
-        <box width="100%" maxWidth={75} zIndex={1000} paddingTop={1} flexShrink={0} position="relative">
+        <SemModelo campo={ref()} />
+        <UpdateNotification width={Math.min(60, dimensions().width - 2)} />
+        <box width="100%" zIndex={1000} flexShrink={0} position="relative">
           <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
         </box>
         <Inicio campo={ref()} />
@@ -151,7 +138,8 @@ function UpdateNotification(props: { width: number }) {
             <box
               flexShrink={0}
               flexDirection="row"
-              justifyContent="center"
+              justifyContent="flex-start"
+              paddingLeft={2}
               width={props.width}
               maxWidth="100%"
               gap={1}

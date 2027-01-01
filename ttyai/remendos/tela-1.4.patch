@@ -1,0 +1,1143 @@
+diff --git a/packages/tui/src/component/prompt/autocomplete.tsx b/packages/tui/src/component/prompt/autocomplete.tsx
+index 86240b41..eaeb4bd4 100644
+--- a/packages/tui/src/component/prompt/autocomplete.tsx
++++ b/packages/tui/src/component/prompt/autocomplete.tsx
+@@ -1,6 +1,6 @@
+ import {
+   measureEditText,
+-  type RGBA,
++  RGBA,
+   type BoxRenderable,
+   type TextareaRenderable,
+   type ScrollBoxRenderable,
+@@ -17,18 +17,17 @@ import {
+   Index,
+   Show,
+   createSignal,
+-  type JSX,
+ } from "solid-js"
+ import { createStore } from "solid-js/store"
++import { setListaAberta } from "../../ttyai/dados"
+ import { useEditorContext } from "../../context/editor"
+ import { useClient } from "../../context/client"
+ import { useData } from "../../context/data"
+ import { getScrollAcceleration } from "../../util/scroll"
+ import { useTuiPaths } from "../../context/runtime"
+-import { useConfig, useNewDesigns } from "../../config"
++import { useConfig } from "../../config"
+ import { useLocation } from "../../context/location"
+ import { useTheme } from "../../context/theme"
+-import { SplitBorder } from "../../ui/border"
+ import { useRenderer } from "@opentui/solid"
+ import { useTerminalDimensions } from "../../util/terminal-dimensions"
+ import { Locale } from "../../util/locale"
+@@ -115,7 +114,6 @@ export function Autocomplete(props: {
+   const dimensions = useTerminalDimensions()
+   const frecency = useFrecency()
+   const config = useConfig().data
+-  const newDesigns = useNewDesigns()
+   const paths = useTuiPaths()
+   const location = useLocation()
+   const [store, setStore] = createStore({
+@@ -128,6 +126,9 @@ export function Autocomplete(props: {
+   const [dismissedValue, setDismissedValue] = createSignal<string>()
+   const [confirming, setConfirming] = createSignal<string>()
+ 
++  createEffect(() => setListaAberta(store.visible !== false))
++  onCleanup(() => setListaAberta(false))
++
+   createEffect(() => {
+     if (!store.visible) return
+     const popMode = keymap.mode.push("autocomplete")
+@@ -736,6 +737,8 @@ export function Autocomplete(props: {
+   createEffect(() => {
+     filter()
+     setStore("selected", 0)
++    setTopo(0)
++    scroll?.scrollTo(0)
+     setConfirming(undefined)
+   })
+ 
+@@ -756,10 +759,12 @@ export function Autocomplete(props: {
+     })
+     if (offset === scroll.scrollTop) return
+     scroll.scrollBy(offset - scroll.scrollTop)
++    setTopo(offset)
+   }
+ 
+   function syncSelectionWindow() {
+     if (!scroll) return
++    setTopo(scroll.scrollTop)
+     const selected = reconcileSelectionWindow(store.selected, {
+       count: options().length,
+       limit: Math.min(height(), options().length),
+@@ -982,55 +987,53 @@ export function Autocomplete(props: {
+   const height = createMemo(() => {
+     const count = options().length || 1
+     if (!store.visible) return Math.min(10, count)
+-    positionTick()
+-    return Math.min(10, count, Math.max(1, props.anchor().y))
++    // A lista abre para baixo, dentro do campo: sobra espaço para a conversa em cima.
++    return Math.min(10, count, Math.max(3, dimensions().height - 15))
+   })
+ 
++  const [topo, setTopo] = createSignal(0)
++  const abaixo = () => Math.max(0, options().length - topo() - height())
++  // Azul do item escolhido, com contraste nos temas claros e nos escuros.
++  const aceso = () => {
++    const [r, g, b] = theme.background.base.toInts()
++    return r * 0.299 + g * 0.587 + b * 0.114 > 140 ? RGBA.fromHex("#2f4fd0") : RGBA.fromHex("#9db2ff")
++  }
+   let scroll: ScrollBoxRenderable | undefined
+   onCleanup(() => scroll?.verticalScrollBar.off("change", syncSelectionWindow))
+   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
+   const emptyMessage = createMemo(() => {
+     const fileSearch = visibleFiles()
+-    if (store.visible === "command") return "No matching commands"
++    if (store.visible === "command") return "Nenhum comando com esse nome"
+     if (store.visible === "directory") {
+-      if (files.loading) return "Searching…"
+-      if (fileSearch.failed) return "Could not search directories. Keep typing to try again."
+-      return "No matching directories"
++      if (files.loading) return "Procurando…"
++      if (fileSearch.failed) return "Não deu para procurar as pastas. Continue digitando para tentar de novo."
++      return "Nenhuma pasta com esse nome"
+     }
+-    if (files.loading) return "Searching…"
+-    if (fileSearch.failed) return "Could not search files. Keep typing to try again."
+-    return "No matching files, agents, or references"
++    if (files.loading) return "Procurando…"
++    if (fileSearch.failed) return "Não deu para procurar os arquivos. Continue digitando para tentar de novo."
++    return "Nenhum arquivo, agente ou referência com esse nome"
+   })
+   const emptyError = createMemo(() => store.visible === "reference" && !files.loading && visibleFiles().failed)
+-  // The scrollbox paints this under the classic design; new designs paint it per row.
+-  const rowBackground = () => (newDesigns() ? theme.background.raised.high : undefined)
+   const labels = {
+     skill: "skill",
+-    agent: "agent",
+-    reference: "reference",
++    agent: "agente",
++    reference: "referência",
+   }
+ 
++  // Primeira coluna com largura fixa, para as descrições ficarem alinhadas.
++  const coluna = createMemo(() => {
++    const maior = Math.max(0, ...options().map((o) => stringWidth(o.display.trimEnd())))
++    return Math.min(maior + 3, Math.max(16, Math.floor(position().width * 0.5)))
++  })
++
+   return (
+-    <box
+-      visible={store.visible !== false}
+-      position="absolute"
+-      top={position().y - height()}
+-      left={position().x}
+-      width={position().width}
+-      zIndex={100}
+-      {...SplitBorder}
+-      // Under new designs each row draws its own left rail so the selected row can show the selection bar.
+-      border={newDesigns() ? ["right"] : SplitBorder.border}
+-      borderColor={theme.border.base}
+-    >
++    <box visible={store.visible !== false} width="100%" flexShrink={0}>
+       <scrollbox
+         ref={(r: ScrollBoxRenderable) => {
+           scroll?.verticalScrollBar.off("change", syncSelectionWindow)
+           scroll = r
+           scroll.verticalScrollBar.on("change", syncSelectionWindow)
+         }}
+-        // Under new designs rows paint the background themselves so the rail cell stays transparent like the border.
+-        backgroundColor={newDesigns() ? undefined : theme.background.raised.high}
+         height={height()}
+         scrollbarOptions={{ visible: false }}
+         scrollAcceleration={scrollAcceleration()}
+@@ -1038,126 +1041,80 @@ export function Autocomplete(props: {
+         <Index
+           each={store.visible ? options() : []}
+           fallback={
+-            <AutocompleteRail enabled={newDesigns()}>
+-              <box
+-                paddingLeft={1}
+-                paddingRight={1}
+-                flexGrow={newDesigns() ? 1 : undefined}
+-                backgroundColor={rowBackground()}
+-              >
+-                {/* Under new designs the 1-row popup keeps the message on one line, so it never scrolls past the rail. */}
+-                <text
+-                  fg={emptyError() ? theme.text.feedback.error.base : theme.text.muted}
+-                  wrapMode={newDesigns() ? "none" : undefined}
+-                >
+-                  {newDesigns() ? Locale.truncate(emptyMessage(), Math.max(1, position().width - 4)) : emptyMessage()}
+-                </text>
+-              </box>
+-            </AutocompleteRail>
++            <box paddingLeft={2} paddingRight={1}>
++              <text fg={emptyError() ? theme.text.feedback.error.base : theme.text.muted} wrapMode="none">
++                {Locale.truncate(emptyMessage(), Math.max(1, position().width - 4))}
++              </text>
++            </box>
+           }
+         >
+           {(option, index) => {
+-            const destructive = () => option().destructive
++            const ativo = () => index === store.selected
+             const label = () => {
+               const kind = option().kind
+               return kind ? labels[kind] : undefined
+             }
+-            const contentWidth = () => {
+-              const text = label()
+-              return Math.max(1, position().width - 4 - (text ? stringWidth(text) + 2 : 0))
+-            }
+-            const confirmingAction = () => {
+-              const action = destructive()
++            const confirmando = () => {
++              const action = option().destructive
+               return action !== undefined && action.id === confirming()
+             }
++            const comDescricao = () => !confirmando() && Boolean(option().description)
++            const cor = () => (confirmando() ? theme.text.feedback.error.base : ativo() ? aceso() : undefined)
+             return (
+-              <AutocompleteRail
+-                enabled={newDesigns()}
+-                color={
+-                  confirmingAction()
+-                    ? theme.text.feedback.error.base
+-                    : index === store.selected
+-                      ? theme.text.formfield.focused
+-                      : undefined
+-                }
++              <box
++                paddingRight={1}
++                flexDirection="row"
++                onMouseMove={() => moveTo(index)}
++                onMouseDown={() => moveTo(index)}
++                onMouseUp={() => select()}
+               >
+-                <box
+-                  paddingLeft={1}
+-                  paddingRight={1}
+-                  flexGrow={newDesigns() ? 1 : undefined}
+-                  backgroundColor={
+-                    confirmingAction()
+-                      ? theme.background.action.destructive.focused
+-                      : index === store.selected
+-                        ? theme.background.action.primary.focused
+-                        : rowBackground()
+-                  }
+-                  flexDirection="row"
+-                  onMouseMove={() => moveTo(index)}
+-                  onMouseDown={() => moveTo(index)}
+-                  onMouseUp={() => select()}
++                <text width={2} flexShrink={0} fg={cor() ?? theme.text.muted}>
++                  {ativo() ? "❯ " : "  "}
++                </text>
++                <text
++                  width={comDescricao() ? coluna() : undefined}
++                  fg={cor() ?? theme.text.base}
++                  flexShrink={0}
++                  wrapMode="none"
+                 >
+-                  <text
+-                    fg={
+-                      confirmingAction()
+-                        ? theme.text.action.destructive.focused
+-                        : index === store.selected
+-                          ? theme.text.action.primary.focused
+-                          : theme.text.base
+-                    }
+-                    flexShrink={0}
+-                    wrapMode="none"
+-                  >
+-                    {Locale.truncateMiddle(
+-                      confirmingAction() ? (destructive()?.confirm ?? "") : option().display,
+-                      contentWidth(),
++                  {Locale.truncateMiddle(
++                    confirmando() ? (option().destructive?.confirm ?? "") : option().display.trimEnd(),
++                    Math.max(1, comDescricao() ? coluna() - 2 : position().width - 5 - (label() ? stringWidth(label()!) + 2 : 0)),
++                  )}
++                </text>
++                <Show when={comDescricao()}>
++                  <text fg={cor() ?? theme.text.muted} wrapMode="none" flexShrink={1} minWidth={0}>
++                    {Locale.truncate(
++                      option().description?.replace(/\s+/g, " ").trim() ?? "",
++                      Math.max(1, position().width - 4 - coluna() - (label() ? stringWidth(label()!) + 2 : 0)),
+                     )}
+                   </text>
+-                  <Show when={!confirmingAction() && option().description}>
+-                    <text
+-                      fg={index === store.selected ? theme.text.action.primary.focused : theme.text.muted}
+-                      wrapMode="none"
+-                      flexShrink={1}
+-                      minWidth={0}
+-                    >
+-                      {" " + option().description?.replace(/\s+/g, " ").trim()}
+-                    </text>
+-                  </Show>
+-                  <Show when={!confirmingAction() && label()}>
+-                    <box flexGrow={1} minWidth={2} />
+-                    <text
+-                      flexShrink={0}
+-                      fg={index === store.selected ? theme.text.action.primary.focused : theme.text.muted}
+-                    >
+-                      {label()}
+-                    </text>
+-                  </Show>
+-                </box>
+-              </AutocompleteRail>
++                </Show>
++                <Show when={!confirmando() && label()}>
++                  <box flexGrow={1} minWidth={2} />
++                  <text flexShrink={0} fg={cor() ?? theme.text.muted}>
++                    {label()}
++                  </text>
++                </Show>
++              </box>
+             )
+           }}
+         </Index>
+       </scrollbox>
++      <Show when={store.visible && options().length > height()}>
++        <box flexDirection="row" justifyContent="space-between" paddingLeft={2} paddingRight={1}>
++          <text fg={theme.text.muted} wrapMode="none">
++            {[topo() > 0 ? `↑ ${topo()} acima` : "", abaixo() > 0 ? `↓ mais ${abaixo()}` : ""].filter(Boolean).join("   ")}
++          </text>
++          <Show when={position().width >= 70}>
++            <text fg={theme.text.muted} wrapMode="none">↑↓ escolher   tab completar   enter usar   esc fechar</text>
++          </Show>
++        </box>
++      </Show>
+     </box>
+   )
+ }
+ 
+-// Under new designs the popup's left border is drawn per row, so the selected row's segment
+-// becomes the selection bar, matching dialog rows. `color` overrides the border color.
+-function AutocompleteRail(props: { enabled: boolean; color?: RGBA; children: JSX.Element }) {
+-  const theme = useTheme()
+-  return (
+-    <Show when={props.enabled} fallback={props.children}>
+-      <box flexDirection="row">
+-        <text width={1} flexShrink={0} fg={props.color ?? theme.border.base}>
+-          ┃
+-        </text>
+-        {props.children}
+-      </box>
+-    </Show>
+-  )
+-}
+-
+ // Slash commands list one row per command. When the search names an alias rather than the command,
+ // the row shows that alias so typing /quit lists /quit, not /exit.
+ function matchedAlias(option: AutocompleteOption, search: string) {
+diff --git a/packages/tui/src/component/prompt/index.tsx b/packages/tui/src/component/prompt/index.tsx
+index 930b6ea7..68ca873d 100644
+--- a/packages/tui/src/component/prompt/index.tsx
++++ b/packages/tui/src/component/prompt/index.tsx
+@@ -1827,7 +1827,7 @@ export function Prompt(props: PromptProps) {
+     const value = (() => {
+       if (store.mode === "shell") {
+         if (!shell().length) return undefined
+-        return `Run a command… "${shell()[store.placeholder % shell().length]}"`
++        return `Rode um comando… "${shell()[store.placeholder % shell().length]}"`
+       }
+       if (props.placeholder) return props.placeholder
+       if (!list().length) return undefined
+@@ -2084,7 +2084,56 @@ export function Prompt(props: PromptProps) {
+             </box>
+           </box>
+         </box>
+-        <box flexDirection="row" flexShrink={0} paddingLeft={1} paddingRight={1} gap={1} justifyContent="space-between">
++        {/* A lista de comandos abre embaixo do campo e toma o lugar do rodapé, como no Claude Code. */}
++      <Autocomplete
++        sessionID={props.sessionID}
++        argumentAutocomplete={(command) => (command.id === "session.cd" ? "directory" : undefined)}
++        directoryOptions={(query): AutocompleteOption[] => {
++          if (query !== "") return []
++          const projectID =
++            (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ??
++            data.location.info()?.project.id
++          if (!projectID) return []
++          return directoryRecents.list(projectID).map((item) => {
++            const value = directoryRecentValue(item.directory, paths.home)
++            return {
++              display: value,
++              value,
++              description: "recent",
++              isDirectory: true,
++              path: value,
++              absolute: item.directory,
++              destructive: {
++                id: item.directory,
++                confirm: "Aperte ctrl+d para confirmar",
++                run: () => directoryRecents.remove(projectID, item.directory),
++              },
++            }
++          })
++        }}
++        ref={(r) => {
++          setAuto(() => r)
++        }}
++        anchor={() => anchor}
++        input={() => input}
++        setPrompt={(cb) => {
++          setStore("prompt", produce(cb))
++        }}
++        setExtmark={(part, extmarkId) => {
++          setStore("extmarkToPart", (map: Map<number, PromptPartRef>) => {
++            const newMap = new Map(map)
++            newMap.set(extmarkId, part)
++            return newMap
++          })
++        }}
++        value={store.prompt.text}
++        fileStyleId={fileStyleId}
++        agentStyleId={agentStyleId}
++        skillStyleId={skillStyleId}
++        hasSkill={(id) => store.prompt.skills?.some((skill) => skill.id === id) ?? false}
++        promptPartTypeId={() => promptPartTypeId}
++      />
++        <box visible={!auto()?.visible} flexDirection="row" flexShrink={0} paddingLeft={1} paddingRight={1} gap={1} justifyContent="space-between">
+           <PromptMetadataRow
+             mode={store.mode}
+             agent={agentLabel()}
+@@ -2100,7 +2149,7 @@ export function Prompt(props: PromptProps) {
+             variantAlpha={variantMetaAlpha()}
+           />
+         </box>
+-        <box width="100%" flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
++        <box visible={!auto()?.visible} width="100%" flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
+           <Slot path="prompt.footer" input={footerInput()}>
+             <Slot path="prompt.footer.status" input={footerInput()}>
+               <box
+@@ -2186,54 +2235,6 @@ export function Prompt(props: PromptProps) {
+           </Slot>
+         </box>
+       </box>
+-      <Autocomplete
+-        sessionID={props.sessionID}
+-        argumentAutocomplete={(command) => (command.id === "session.cd" ? "directory" : undefined)}
+-        directoryOptions={(query): AutocompleteOption[] => {
+-          if (query !== "") return []
+-          const projectID =
+-            (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ??
+-            data.location.info()?.project.id
+-          if (!projectID) return []
+-          return directoryRecents.list(projectID).map((item) => {
+-            const value = directoryRecentValue(item.directory, paths.home)
+-            return {
+-              display: value,
+-              value,
+-              description: "recent",
+-              isDirectory: true,
+-              path: value,
+-              absolute: item.directory,
+-              destructive: {
+-                id: item.directory,
+-                confirm: "Aperte ctrl+d para confirmar",
+-                run: () => directoryRecents.remove(projectID, item.directory),
+-              },
+-            }
+-          })
+-        }}
+-        ref={(r) => {
+-          setAuto(() => r)
+-        }}
+-        anchor={() => anchor}
+-        input={() => input}
+-        setPrompt={(cb) => {
+-          setStore("prompt", produce(cb))
+-        }}
+-        setExtmark={(part, extmarkId) => {
+-          setStore("extmarkToPart", (map: Map<number, PromptPartRef>) => {
+-            const newMap = new Map(map)
+-            newMap.set(extmarkId, part)
+-            return newMap
+-          })
+-        }}
+-        value={store.prompt.text}
+-        fileStyleId={fileStyleId}
+-        agentStyleId={agentStyleId}
+-        skillStyleId={skillStyleId}
+-        hasSkill={(id) => store.prompt.skills?.some((skill) => skill.id === id) ?? false}
+-        promptPartTypeId={() => promptPartTypeId}
+-      />
+     </>
+   )
+ }
+diff --git a/packages/tui/src/plugin/builtins.ts b/packages/tui/src/plugin/builtins.ts
+index 5ca5c8d6..adec7798 100644
+--- a/packages/tui/src/plugin/builtins.ts
++++ b/packages/tui/src/plugin/builtins.ts
+@@ -12,6 +12,7 @@ import Plugins from "../feature-plugins/system/plugins"
+ import Storybook from "../feature-plugins/system/storybook"
+ import Stats from "../feature-plugins/system/stats"
+ import Central from "../ttyai/central"
++import Comecar from "../ttyai/comecar"
+ import Latex from "@opencode/latex/plugin"
+ import Merman from "@opencode/merman/plugin"
+ 
+@@ -28,6 +29,7 @@ export const builtins = [
+   Plugins,
+   Stats,
+   Central,
++  Comecar,
+   Merman,
+   Latex,
+   // The storybook is a development tool; keep its route and palette commands out of
+diff --git a/packages/tui/src/routes/home.tsx b/packages/tui/src/routes/home.tsx
+index 512085c0..cd0a556f 100644
+--- a/packages/tui/src/routes/home.tsx
++++ b/packages/tui/src/routes/home.tsx
+@@ -15,7 +15,7 @@ import { useUpdateNotification } from "../context/update-notification"
+ import { useExit } from "../context/exit"
+ import { FadeInText } from "../component/fade-in-text"
+ import { Chuva } from "../ttyai/desenho"
+-import { Cabecalho, Inicio, SemModelo } from "../ttyai/inicio"
++import { Cabecalho, coluna, Inicio, SemModelo } from "../ttyai/inicio"
+ 
+ const placeholder = {
+   normal: ["Resolva um TODO do projeto", "Que tecnologias este projeto usa?", "Conserte os testes que estão falhando"],
+@@ -37,6 +37,8 @@ export function Home() {
+   const currentLocation = () => route.location ?? data.location.default()
+   const forms = createMemo(() => data.session.form.list("global", currentLocation()) ?? [])
+   let sent = false
++  // Folga fixa em cima: o campo não pula quando a lista de comandos abre ou o pedido cresce.
++  const topo = () => Math.max(dimensions().height >= 16 ? 1 : 0, Math.floor((dimensions().height - 27) / 2))
+ 
+   // Track only the route location and (when absent) the default location; location.set
+   // reads other signals internally and tracking them would re-assert the route location
+@@ -83,21 +85,22 @@ export function Home() {
+ 
+   return (
+     <>
+-      <box flexGrow={1} paddingLeft={1} paddingRight={1} paddingTop={dimensions().height >= 16 ? 1 : 0}>
++      <box flexGrow={1} minHeight={0} overflow="hidden" alignItems="center" paddingTop={topo()}>
+         <Show when={dimensions().width >= 110}>
+-          <Chuva />
++          <Chuva vao={coluna(dimensions().width)} />
+         </Show>
+         <Show when={dimensions().height >= 12} fallback={<box height={0} />}>
+           <Cabecalho />
++          <box height={1} flexShrink={0} />
+         </Show>
+-        <box height={1} flexShrink={0} />
+-        <SemModelo campo={ref()} />
+-        <UpdateNotification width={Math.min(60, dimensions().width - 2)} />
+-        <box width="100%" zIndex={1000} flexShrink={0} position="relative">
+-          <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
++        <box width={coluna(dimensions().width)} flexShrink={0}>
++          <SemModelo campo={ref()} />
++          <UpdateNotification width={Math.min(60, dimensions().width - 2)} />
++          <box width="100%" zIndex={1000} flexShrink={0} position="relative">
++            <Prompt ref={bind} width={coluna(dimensions().width)} placeholders={placeholder} disabled={forms().length > 0} />
++          </box>
+         </box>
+         <Inicio campo={ref()} />
+-        <box flexGrow={1} minHeight={0} />
+       </box>
+       <box width="100%" flexShrink={0}>
+         <Slot path="home.footer" />
+diff --git a/packages/tui/src/ttyai/comecar.tsx b/packages/tui/src/ttyai/comecar.tsx
+new file mode 100644
+index 00000000..887f3563
+--- /dev/null
++++ b/packages/tui/src/ttyai/comecar.tsx
+@@ -0,0 +1,221 @@
++import { TextAttributes } from "@opentui/core"
++import { Plugin } from "@opencode/plugin/tui"
++import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
++import { useConfig } from "../config"
++import { useArgs } from "../context/args"
++import { useLocal } from "../context/local"
++import { useStorage } from "../context/storage"
++import { useTheme, useThemes } from "../context/theme"
++import { useTerminalDimensions } from "../util/terminal-dimensions"
++import { LACA, LogoVivo } from "./desenho"
++import { cortar } from "./dados"
++
++// Os temas que mais mudam a cara da tela. A lista inteira fica em /temas.
++const TEMAS = ["opencode", "cursor", "github", "dracula", "nord", "gruvbox", "one-dark", "tokyonight", "catppuccin", "vercel"]
++const PASSOS = ["Aparência", "Inteligência", "Permissões", "Tela e avisos", "Pronto"] as const
++type Item = { titulo: string; texto: string; marca?: boolean; usar: () => void; aoPassar?: () => void }
++
++const feito = () => useStorage().store<{ feito: boolean }>("ttyai-comecar", { initial: { feito: false } })
++
++function Comecar(props: { context: Plugin.Context; fechar: () => void }) {
++  const tema = useTheme()
++  const temas = useThemes()
++  const cfg = useConfig()
++  const local = useLocal()
++  const tela = useTerminalDimensions()
++  const [, guardar] = feito()
++  const [passo, setPasso] = createSignal(0)
++  const [pos, setPos] = createSignal(0)
++  const c = props.context
++  const util = () => Math.min(84, tela().width - 4)
++  const mudar = (f: (r: any) => void) =>
++    void cfg.update(f).catch((e: unknown) => c.ui.toast.show({ variant: "error", message: String(e) }))
++  const sessao = (o: object) => mudar((r) => { r.session = { ...r.session, ...o } })
++  const sair = () => { void guardar((d) => { d.feito = true }); props.fechar() }
++  const ir = (n: number) => {
++    if (n < 0) return
++    if (n >= PASSOS.length) return sair()
++    setPasso(n)
++    setPos(0)
++  }
++  const nomeDoModelo = () => (local.model.current() ? local.model.parsed() : undefined)
++  const auto = () => cfg.data.session.permissions === "autoaccept"
++  const liga = (titulo: string, texto: string, marca: boolean, usar: () => void): Item => ({ titulo, texto, marca, usar })
++
++  const itens = createMemo((): Item[] => {
++    switch (passo()) {
++      case 0: {
++        const todos = temas.all()
++        const nomes = [...new Set([temas.selected, ...TEMAS])].filter((n) => n in todos)
++        return nomes.slice(0, Math.max(4, tela().height - 22)).map((n) => ({
++          titulo: n === "opencode" ? "ttyai" : n,
++          texto: n === "opencode" ? "o de fábrica" : "",
++          marca: temas.selected === n,
++          usar: () => { temas.set(n); ir(1) },
++        }))
++      }
++      case 1: {
++        const m = nomeDoModelo()
++        return [
++          ...(m ? [{ titulo: `Usar ${m.model}`, texto: `já está ligado, por ${m.provider}`, marca: true, usar: () => ir(2) }] : []),
++          { titulo: "Ligar uma conta ou uma chave", texto: "Claude Code, GPT, Gemini, NVIDIA e outras", usar: () => void c.keymap.dispatch("provider.connect") },
++          { titulo: "Escolher outro modelo", texto: "a lista do que já está ligado", usar: () => void c.keymap.dispatch("model.list") },
++          { titulo: "Rodar neste computador, sem chave", texto: "saia e rode: ttyai local baixar", usar: () => c.ui.toast.show({ variant: "info", message: "Saia com ctrl+c e rode: ttyai local baixar. O modelo aparece aqui sozinho." }) },
++          { titulo: "Deixar para depois", texto: "/conectar e /modelos fazem o mesmo", usar: () => ir(2) },
++        ]
++      }
++      case 2:
++        return [
++          liga("Perguntar antes de agir", "mostra a mudança ou o comando e espera o seu sim", !auto(), () => { sessao({ permissions: "prompt" }); ir(3) }),
++          liga("Agir sem perguntar", "edita e roda comandos sozinha, em todos os projetos", auto(), () => { sessao({ permissions: "autoaccept" }); ir(3) }),
++        ]
++      case 3:
++        return [
++          liga("Efeitos e animações", "a chuva de código e os brilhos", cfg.data.animations ?? true, () => mudar((r) => { r.animations = !(cfg.data.animations ?? true) })),
++          liga("Aviso quando termina", "notificação do sistema", cfg.data.attention.notifications, () => mudar((r) => { r.attention = { ...r.attention, notifications: !cfg.data.attention.notifications } })),
++          liga("Som quando termina", "um toque curto", cfg.data.attention.sound, () => mudar((r) => { r.attention = { ...r.attention, sound: !cfg.data.attention.sound } })),
++          liga("Mostrar o raciocínio", "o que o modelo pensa antes de responder", cfg.data.session.thinking !== "hide", () => sessao({ thinking: cfg.data.session.thinking === "hide" ? "show" : "hide" })),
++          liga("Barra lateral", "contexto, tarefas e MCP ao lado da conversa", cfg.data.session.sidebar !== "hide", () => sessao({ sidebar: cfg.data.session.sidebar === "hide" ? "auto" : "hide" })),
++          liga("Velocidade da resposta", "tokens por segundo", cfg.data.session.tps, () => sessao({ tps: !cfg.data.session.tps })),
++        ]
++      default:
++        return [
++          { titulo: "Começar a usar", texto: "", usar: sair },
++          { titulo: "Abrir a Central", texto: "uso, conversas, modelos e ferramentas", usar: () => { sair(); c.keymap.dispatch("ttyai.central") } },
++          { titulo: "Rever do início", texto: "", usar: () => ir(0) },
++        ]
++    }
++  })
++  const marcavel = () => passo() === 3
++  const mover = (n: number) => setPos((p) => (p + n + itens().length) % itens().length)
++  const usar = () => itens()[pos()]?.usar()
++  const ajuda = () => ["Mova com as setas e aperte enter para escolher.", "De onde vem o modelo que responde.", "Vale para editar arquivos e rodar comandos.", "Enter liga e desliga. A seta para a direita segue.", "Mude o que quiser depois, em /central ou /ajustes."][passo()]
++
++  c.keymap.layer(() => ({
++    commands: [
++      { bind: "escape", title: "pular", run: sair },
++      { bind: "down", title: "descer", run: () => mover(1) },
++      { bind: "up", title: "subir", run: () => mover(-1) },
++      { bind: "right", title: "próximo passo", run: () => ir(passo() + 1) },
++      { bind: "tab", title: "próximo passo", run: () => ir(passo() + 1) },
++      { bind: "left", title: "passo anterior", run: () => ir(passo() - 1) },
++      { bind: "return", title: "escolher", run: usar },
++      { bind: "space", title: "escolher", run: usar },
++    ],
++  }))
++
++  return (
++    <box width="100%" height="100%" backgroundColor={tema.background.base} alignItems="center" justifyContent="center">
++      <Show when={tela().height >= 26 && tela().width >= 50}>
++        <LogoVivo />
++        <box height={1} />
++      </Show>
++      <text fg={tema.text.muted}>Configuração inicial, um minuto</text>
++      <box height={1} flexShrink={0} />
++      <box flexDirection="row" flexShrink={0}>
++        <For each={PASSOS}>
++          {(p, i) => (
++            <text selectable={false} wrapMode="none" fg={i() === passo() ? LACA : i() < passo() ? tema.text.base : tema.text.muted} onMouseUp={() => ir(i())}>
++              {`${i() < passo() ? "✓" : i() === passo() ? "●" : "○"}${util() >= 80 || i() === passo() ? ` ${p}` : ""}${i() < PASSOS.length - 1 ? (util() >= 80 ? "  ─  " : " ─ ") : ""}`}
++            </text>
++          )}
++        </For>
++      </box>
++      <box height={1} flexShrink={0} />
++      <box
++        width={util()}
++        border
++        borderStyle="rounded"
++        borderColor={tema.border.base}
++        title={` ${PASSOS[passo()]} `}
++        titleColor={LACA}
++        paddingLeft={1}
++        paddingRight={1}
++        flexShrink={0}
++      >
++        <text fg={tema.text.muted}>{ajuda()}</text>
++        <box height={1} />
++        <Show when={passo() === PASSOS.length - 1}>
++          <For
++            each={[
++              ["Tema", temas.selected === "opencode" ? "ttyai" : temas.selected],
++              ["Modelo", nomeDoModelo()?.model ?? "nenhum ainda, use /conectar"],
++              ["Permissão", auto() ? "age sem perguntar" : "pergunta antes de agir"],
++              ["Comandos", "digite / no campo para ver todos"],
++              ["Arquivos", "digite @ para pôr um arquivo no pedido"],
++            ]}
++          >
++            {([n, v]) => (
++              <text fg={tema.text.base} wrapMode="none" truncate>
++                <span style={{ fg: tema.text.muted }}>{n!.padEnd(12)}</span>
++                {v}
++              </text>
++            )}
++          </For>
++          <box height={1} />
++        </Show>
++        <For each={itens()}>
++          {(o, i) => (
++            <box flexDirection="row" gap={1} onMouseOver={() => setPos(i())} onMouseUp={() => o.usar()}>
++              <text flexShrink={0} selectable={false} fg={pos() === i() ? LACA : tema.text.muted}>
++                {pos() === i() ? "❯" : " "}
++              </text>
++              <text flexShrink={0} selectable={false} wrapMode="none" fg={pos() === i() ? LACA : tema.text.base} attributes={pos() === i() ? TextAttributes.BOLD : 0}>
++                {(marcavel() ? (o.marca ? "[x] " : "[ ] ") : "") + cortar(o.titulo, util() - 8)}
++              </text>
++              <Show when={!marcavel() && o.marca}>
++                <text flexShrink={0} selectable={false} fg={tema.text.feedback.success.base}>✓</text>
++              </Show>
++              <Show when={o.texto && util() >= 60}>
++                <text flexShrink={1} minWidth={0} selectable={false} wrapMode="none" truncate fg={tema.text.muted}>{o.texto}</text>
++              </Show>
++            </box>
++          )}
++        </For>
++      </box>
++      <box height={1} flexShrink={0} />
++      <text fg={tema.text.muted}>{util() >= 60 ? "↑↓ escolher   enter usar   ←→ passos   esc pular tudo" : "↑↓ enter ←→ esc"}</text>
++    </box>
++  )
++}
++
++export default Plugin.define({
++  id: "ttyai.comecar",
++  setup(context) {
++    const abrir = () => {
++      const atual = context.ui.router.current()
++      if (atual.type === "plugin" && atual.name === "comecar") return
++      context.ui.dialog.clear()
++      context.ui.router.navigate({ type: "plugin", name: "comecar", data: {} })
++    }
++    context.ui.router.register({
++      name: "comecar",
++      render: () => <Comecar context={context} fechar={() => context.ui.router.navigate({ type: "home" })} />,
++    })
++    context.ui.slot({
++      append: "app",
++      render() {
++        const args = useArgs()
++        const [guardado] = feito()
++        let visto = false
++        // Só no primeiro uso, e só quando a pessoa abriu a tela inicial sem pedir nada.
++        createEffect(() => {
++          if (visto) return
++          visto = true
++          if (guardado.feito || process.env.TTYAI_SEM_INICIO || process.env.NODE_ENV === "test") return
++          if (process.env.OPENCODE_DRIVE || process.env.OPENCODE_STORY || process.env.OPENCODE_ROUTE) return
++          if (args.prompt || args.continue || args.sessionID || args.newSessionID) return
++          if (context.ui.router.current().type !== "home") return
++          queueMicrotask(abrir)
++        })
++        context.keymap.layer(() => ({
++          mode: "global",
++          commands: [
++            { id: "ttyai.comecar", title: "Configuração inicial: tema, modelo, permissão e avisos", group: "Sistema", slash: { name: "comecar", aliases: ["configurar"] }, palette: true, run: abrir },
++          ],
++        }))
++        return null
++      },
++    })
++  },
++})
+diff --git a/packages/tui/src/ttyai/dados.ts b/packages/tui/src/ttyai/dados.ts
+index 49fb365b..02c00fa2 100644
+--- a/packages/tui/src/ttyai/dados.ts
++++ b/packages/tui/src/ttyai/dados.ts
+@@ -1,3 +1,4 @@
++import { createSignal } from "solid-js"
+ import { TokenUsage } from "@opencode/schema/token-usage"
+ import type { SessionInfo, SessionStatsInfo } from "@opencode/client"
+ 
+@@ -58,8 +59,12 @@ export const DICAS = [
+   "/central mostra uso, conversas, modelos e ferramentas",
+   "/permissoes escolhe se a ttyai pergunta antes de agir",
+   "/temas troca as cores; /animacoes liga e desliga os efeitos",
++  "/comecar abre de novo a configuração inicial",
+   "/abrir muda de projeto sem sair daqui",
+   "/planejar monta o passo a passo sem mexer em nada",
+   "Shift+Tab troca de agente no meio da conversa",
+   "/desfazer volta a última mudança",
+ ]
++
++/** A lista de comandos está aberta: a tela inicial esconde o que fica embaixo. */
++export const [listaAberta, setListaAberta] = createSignal(false)
+diff --git a/packages/tui/src/ttyai/desenho.tsx b/packages/tui/src/ttyai/desenho.tsx
+index 86e60369..9b83476b 100644
+--- a/packages/tui/src/ttyai/desenho.tsx
++++ b/packages/tui/src/ttyai/desenho.tsx
+@@ -9,21 +9,24 @@ const NADA = RGBA.fromValues(0, 0, 0, 0)
+ export const LACA = RGBA.fromHex("#ff6a4a")
+ const GLIFOS = Array.from("アイウエオカキクケコサシスセソ01{}[]<>/$#*+=;:")
+ 
+-type Op = RenderableOptions<Renderable> & { fundo?: RGBA; tinta?: RGBA; animado?: boolean; so_mascara?: boolean }
++type Op = RenderableOptions<Renderable> & { fundo?: RGBA; tinta?: RGBA; animado?: boolean; so_mascara?: boolean; vao?: number }
+ 
+ /** Chuva de código, bem apagada, atrás da tela inicial. Para sozinha quando as animações estão desligadas. */
+ class ChuvaRenderable extends Renderable {
+   private gotas: { x: number; y: number; v: number; n: number; s: number }[] = []
+   private _fundo = NADA
+   private _tinta = LACA
++  private _vao = 100
+   constructor(ctx: RenderContext, o: Op) {
+     super(ctx, o)
++    if (o.vao) this._vao = o.vao
+     if (o.fundo) this._fundo = o.fundo
+     if (o.tinta) this._tinta = o.tinta
+     this.animado = o.animado ?? true
+   }
+   set fundo(v: RGBA) { this._fundo = v; this.requestRender() }
+   set tinta(v: RGBA) { this._tinta = v; this.requestRender() }
++  set vao(v: number) { this._vao = v; this.requestRender() }
+   set animado(v: boolean) { this.animationFps = v ? 12 : undefined; this.requestRender() }
+   private nova(y: number) {
+     return { x: Math.floor(Math.random() * this.width), y, v: 0.18 + Math.random() * 0.42, n: 4 + Math.floor(Math.random() * 9), s: Math.floor(Math.random() * 97) }
+@@ -36,9 +39,10 @@ class ChuvaRenderable extends Renderable {
+     this.requestRender()
+   }
+   protected override renderSelf(b: OptimizedBuffer) {
+-    // Fica à direita: à esquerda estão o cabeçalho, o campo e as conversas.
++    // Cai dos dois lados: no meio ficam o nome, o campo e as conversas.
++    const ini = Math.floor((this.width - this._vao) / 2) - 3
+     for (const g of this.gotas) {
+-      if (g.x < 100) continue
++      if (g.x > ini && g.x < this.width - ini) continue
+       const topo = Math.floor(g.y)
+       for (let i = 0; i < g.n; i++) {
+         const y = topo - i
+@@ -108,12 +112,12 @@ declare module "@opentui/solid" {
+   }
+ }
+ 
+-export function Chuva() {
++export function Chuva(props: { vao: number }) {
+   const tema = useTheme()
+   const c = useConfig()
+   return (
+     <box position="absolute" left={0} top={0} width="100%" height="100%" zIndex={0}>
+-      <chuva_codigo width="100%" height="100%" fundo={tema.background.base} tinta={LACA} animado={c.data.animations ?? true} />
++      <chuva_codigo vao={props.vao} width="100%" height="100%" fundo={tema.background.base} tinta={LACA} animado={c.data.animations ?? true} />
+     </box>
+   )
+ }
+diff --git a/packages/tui/src/ttyai/inicio.tsx b/packages/tui/src/ttyai/inicio.tsx
+index fcc61358..aa30363c 100644
+--- a/packages/tui/src/ttyai/inicio.tsx
++++ b/packages/tui/src/ttyai/inicio.tsx
+@@ -1,18 +1,23 @@
+-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
++import { createMemo, createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
+ import { TextAttributes } from "@opentui/core"
+ import { useTheme } from "../context/theme"
+ import { useData } from "../context/data"
+ import { useRoute } from "../context/route"
++import { useClient } from "../context/client"
++import { useConfig } from "../config"
+ import { useLocal } from "../context/local"
+ import { useLocation } from "../context/location"
+ import { useTuiApp, useTuiPaths } from "../context/runtime"
+ import { useTerminalDimensions } from "../util/terminal-dimensions"
+ import { abbreviateHome } from "../util/path-format"
+ import type { PromptRef } from "../component/prompt"
+-import { ACOES, cortar, DICAS, ha, recentes } from "./dados"
+-import { LACA, Mascara } from "./desenho"
++import { ACOES, cortar, DICAS, ha, listaAberta, recentes } from "./dados"
++import { LACA, LogoVivo } from "./desenho"
+ 
+-/** Cabeçalho da tela inicial: a máscara, a versão, o modelo e a pasta. Cabe em 4 linhas. */
++/** Largura da coluna do meio. Tudo na tela inicial usa a mesma. */
++export const coluna = (tela: number) => Math.min(100, Math.max(20, tela - 2))
++
++/** Cabeçalho da tela inicial, no meio: o nome, a versão, o modelo e a pasta. */
+ export function Cabecalho() {
+   const tema = useTheme()
+   const data = useData()
+@@ -21,38 +26,31 @@ export function Cabecalho() {
+   const local = useLocal()
+   const lugar = useLocation()
+   const tela = useTerminalDimensions()
+-  const util = () => tela().width - 20
++  const grande = () => tela().height >= 22 && tela().width >= 50
+   const modelo = () => (local.model.current() ? local.model.parsed() : undefined)
+   const pasta = () => {
+     const d = lugar.current?.directory ?? data.location.default().directory
+     const ramo = data.location.vcs.info(lugar.current)?.branch.current
+-    return cortar(abbreviateHome(d, pastas.home) + (ramo ? ` (${ramo})` : ""), util())
++    return cortar(abbreviateHome(d, pastas.home) + (ramo ? ` (${ramo})` : ""), coluna(tela().width) - 4)
+   }
+   return (
+-    <box flexDirection="row" gap={2} flexShrink={0} zIndex={1}>
+-      <Show when={tela().width >= 44}>
+-        <Mascara />
++    <box alignItems="center" flexShrink={0} width="100%">
++      <Show when={grande()} fallback={<text fg={LACA} attributes={TextAttributes.BOLD}>{">_ ttyai"}</text>}>
++        <LogoVivo />
++        <box height={1} />
+       </Show>
+-      <box flexGrow={1} minWidth={0}>
+-        <text wrapMode="none" fg={tema.text.muted}>
+-          <span style={{ fg: tema.text.base, attributes: TextAttributes.BOLD }}>ttyai</span> v{app.version}
+-        </text>
+-        <Show
+-          when={modelo()}
+-          fallback={
+-            <text wrapMode="none" fg={tema.text.muted}>
+-              {local.model.catalogReady ? "Nenhum modelo ligado ainda" : "Procurando modelos…"}
+-            </text>
+-          }
+-        >
++      <text wrapMode="none" truncate fg={tema.text.muted}>
++        <Show when={modelo()} fallback={local.model.catalogReady ? "Nenhum modelo ligado ainda" : "Procurando modelos…"}>
+           {(m) => (
+-            <text wrapMode="none" truncate fg={tema.text.muted}>
+-              {m().model} · {m().provider}
+-            </text>
++            <>
++              <span style={{ fg: tema.text.base, attributes: TextAttributes.BOLD }}>{cortar(m().model, 40)}</span>
++              {` · ${cortar(m().provider, 24)}`}
++            </>
+           )}
+         </Show>
+-        <text wrapMode="none" truncate fg={tema.text.muted}>{pasta()}</text>
+-      </box>
++        {` · v${app.version}`}
++      </text>
++      <text wrapMode="none" truncate fg={tema.text.muted}>{pasta()}</text>
+     </box>
+   )
+ }
+@@ -74,65 +72,151 @@ export function SemModelo(props: { campo: PromptRef | undefined }) {
+   )
+ }
+ 
+-/** O que aparece abaixo do campo: conversas recentes, ações e uma dica. Some em janela pequena. */
++
++function Quadro(props: { titulo: string; lado?: string; children: JSX.Element }) {
++  const tema = useTheme()
++  return (
++    <box
++      border
++      borderStyle="rounded"
++      borderColor={tema.border.base}
++      title={` ${props.titulo} `}
++      titleColor={LACA}
++      paddingLeft={1}
++      paddingRight={1}
++      flexGrow={1}
++      flexBasis={0}
++      minWidth={0}
++    >
++      {props.children}
++    </box>
++  )
++}
++
++const TECLAS = [["/", "comandos"], ["@", "arquivos"], ["!", "terminal"], ["/central", "painel"], ["/comecar", "configurar"]] as const
++
++/** O que aparece abaixo do campo: conversas, projeto, ações e uma dica. Some em janela pequena. */
+ export function Inicio(props: { campo: PromptRef | undefined }) {
+   const tema = useTheme()
+   const data = useData()
+   const rota = useRoute()
++  const cfg = useConfig()
++  const cliente = useClient()
++  const lugar = useLocation()
+   const tela = useTerminalDimensions()
+   const [sobre, setSobre] = createSignal("")
+   const [dica, setDica] = createSignal(Math.floor(Math.random() * DICAS.length))
+   const rel = setInterval(() => setDica((d) => (d + 1) % DICAS.length), 9000)
+   onCleanup(() => clearInterval(rel))
+-  const largura = () => Math.min(96, tela().width - 4)
+-  const conversas = createMemo(() => recentes(data.session.list(), tela().height >= 30 ? 6 : 3))
++  const largura = () => coluna(tela().width)
++  const dois = () => largura() >= 84 && tela().height >= 28
++  const meia = () => (dois() ? Math.floor((largura() - 1) / 2) : largura()) - 4
++  const conversas = createMemo(() => recentes(data.session.list(), tela().height >= 28 ? 5 : 3))
++  const onde = () => lugar.current ?? data.location.default()
++  // Pasta sem Git, ou servidor ocupado: a linha só não aparece.
++  const [mudou] = createResource(onde, (l) =>
++    cliente.api.vcs.status({ location: l }).then((r) => r.data.length, () => undefined),
++  )
++  const conta = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
++  const projeto = createMemo((): [string, string, string][] => {
++    const l = onde()
++    const git = data.location.vcs.info(l)?.branch.current
++    const mcp = data.location.mcp.server.list(l) ?? []
++    const ligados = mcp.filter((m) => m.status.status === "connected").length
++    return [
++      ["Git", git ? `${git}${mudou() ? `, ${conta(mudou()!, "arquivo mudou", "arquivos mudaram")}` : mudou() === 0 ? ", nada pendente" : ""}` : "pasta sem Git", "projeto"],
++      ["Agentes", conta((data.location.agent.list(l) ?? []).filter((a) => !a.hidden).length, "pronto", "prontos"), "central"],
++      ["Skills", `${(data.location.skill.list(l) ?? []).length} e ${conta((data.location.command.list(l) ?? []).length, "comando", "comandos")}`, "central"],
++      ["MCP", mcp.length ? `${ligados} de ${mcp.length} no ar` : "nenhum ligado", "central"],
++      ["Permissão", cfg.data.session.permissions === "autoaccept" ? "age sem perguntar" : "pergunta antes de agir", "permissoes"],
++    ]
++  })
++  const por = (texto: string) => () => props.campo?.set({ text: texto, files: [], agents: [], pasted: [] })
+ 
+   return (
+-    <Show when={tela().height >= 20 && tela().width >= 50}>
+-      <box width={largura()} flexShrink={0} paddingTop={1} paddingLeft={2} gap={1} zIndex={1}>
+-        <Show when={conversas().length > 0}>
+-          <box>
+-            <text fg={tema.text.muted}>Continuar de onde parou</text>
+-            <For each={conversas()}>
+-              {(s) => (
+-                <box
+-                  flexDirection="row"
+-                  justifyContent="space-between"
+-                  backgroundColor={sobre() === s.id ? tema.background.action.primary.hovered : undefined}
+-                  onMouseOver={() => setSobre(s.id)}
+-                  onMouseOut={() => setSobre("")}
+-                  onMouseUp={() => rota.navigate({ type: "session", sessionID: s.id })}
+-                >
+-                  <text fg={tema.text.base} selectable={false}>
+-                    <span style={{ fg: s.outcome === "failed" ? tema.text.feedback.error.base : LACA }}>› </span>
+-                    {cortar(s.title || "Conversa sem título", largura() - 18)}
++    <Show when={tela().height >= 20 && tela().width >= 50 && !listaAberta()}>
++      <box width={largura()} flexShrink={1} minHeight={0} overflow="hidden" paddingTop={1} gap={1} zIndex={1}>
++        <box flexDirection="row" gap={1} flexShrink={0}>
++          <Quadro titulo={conversas().length ? "Continuar de onde parou" : "Para começar"}>
++            <Show
++              when={conversas().length > 0}
++              fallback={
++                <For each={ACOES.slice(0, 5)}>
++                  {(a) => (
++                    <text
++                      fg={sobre() === a.nome ? tema.text.base : tema.text.muted}
++                      selectable={false}
++                      wrapMode="none"
++                      truncate
++                      onMouseOver={() => setSobre(a.nome)}
++                      onMouseOut={() => setSobre("")}
++                      onMouseUp={por(`/${a.nome} `)}
++                    >
++                      <span style={{ fg: tema.text.base }}>{`/${a.nome}`.padEnd(11)}</span>
++                      {a.texto}
++                    </text>
++                  )}
++                </For>
++              }
++            >
++              <For each={conversas()}>
++                {(s) => (
++                  <box
++                    flexDirection="row"
++                    justifyContent="space-between"
++                    backgroundColor={sobre() === s.id ? tema.background.action.primary.hovered : undefined}
++                    onMouseOver={() => setSobre(s.id)}
++                    onMouseOut={() => setSobre("")}
++                    onMouseUp={() => rota.navigate({ type: "session", sessionID: s.id })}
++                  >
++                    <text fg={tema.text.base} selectable={false} wrapMode="none">
++                      <span style={{ fg: s.outcome === "failed" ? tema.text.feedback.error.base : LACA }}>› </span>
++                      {cortar(s.title || "Conversa sem título", meia() - 14)}
++                    </text>
++                    <text fg={tema.text.muted} selectable={false}>{ha(s.time.updated)}</text>
++                  </box>
++                )}
++              </For>
++            </Show>
++          </Quadro>
++          <Show when={dois()}>
++            <Quadro titulo="Este projeto">
++              <For each={projeto()}>
++                {([nome, valor, comando]) => (
++                  <text
++                    selectable={false}
++                    wrapMode="none"
++                    truncate
++                    fg={sobre() === nome ? LACA : tema.text.base}
++                    onMouseOver={() => setSobre(nome)}
++                    onMouseOut={() => setSobre("")}
++                    onMouseUp={por(`/${comando}`)}
++                  >
++                    <span style={{ fg: tema.text.muted }}>{nome.padEnd(11)}</span>
++                    {cortar(valor, meia() - 11)}
+                   </text>
+-                  <text fg={tema.text.muted} selectable={false}>{ha(s.time.updated)}</text>
+-                </box>
++                )}
++              </For>
++            </Quadro>
++          </Show>
++        </box>
++        <box alignItems="center" flexShrink={0}>
++          <text fg={tema.text.muted} wrapMode="none" selectable={false}>
++            <For each={TECLAS.slice(0, largura() >= 74 ? 5 : 3)}>
++              {([t, n], i) => (
++                <>
++                  <span style={{ fg: LACA }}>{(i() ? "    " : "") + t}</span>
++                  {` ${n}`}
++                </>
+               )}
+             </For>
+-          </box>
+-        </Show>
+-        <box flexDirection="row" gap={2}>
+-          <For each={ACOES.slice(0, largura() >= 72 ? 6 : 4)}>
+-            {(a) => (
+-              <text
+-                fg={sobre() === a.nome ? tema.text.base : tema.text.muted}
+-                selectable={false}
+-                onMouseOver={() => setSobre(a.nome)}
+-                onMouseOut={() => setSobre("")}
+-                onMouseUp={() => props.campo?.set({ text: `/${a.nome} `, files: [], agents: [], pasted: [] })}
+-              >
+-                <span style={{ fg: LACA }}>/</span>
+-                {a.nome}
+-              </text>
+-            )}
+-          </For>
++          </text>
++          <box height={1} />
++          <text fg={tema.text.muted} wrapMode="none" truncate>
++            <span style={{ fg: LACA }}>※ </span>
++            {DICAS[dica()]}
++          </text>
+         </box>
+-        <text fg={tema.text.muted} wrapMode="none">
+-          <span style={{ fg: LACA }}>※ </span>
+-          {DICAS[dica()]}
+-        </text>
+       </box>
+     </Show>
+   )
+diff --git a/packages/tui/test/fixture/tui-client.ts b/packages/tui/test/fixture/tui-client.ts
+index 820620b7..9fde38b8 100644
+--- a/packages/tui/test/fixture/tui-client.ts
++++ b/packages/tui/test/fixture/tui-client.ts
+@@ -175,6 +175,8 @@ export function createFetch(override?: FetchHandler, events?: ReturnType<typeof
+     }
+     if (url.pathname === "/provider") return json({ all: [], default: {}, connected: [] })
+     if (url.pathname === "/session") return json([])
++    // A tela inicial da ttyai conta os arquivos sem commit.
++    if (url.pathname === "/api/vcs/status") return json({ data: [] })
+     if (url.pathname === "/vcs") return json({ branch: "main" })
+     if (url.pathname === "/api/experimental/job") return json({ data: [] })
+     if (url.pathname === "/api/experimental/migration/v1") return json({ status: "completed" })

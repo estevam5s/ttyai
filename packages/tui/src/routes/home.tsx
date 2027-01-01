@@ -15,7 +15,7 @@ import { useUpdateNotification } from "../context/update-notification"
 import { useExit } from "../context/exit"
 import { FadeInText } from "../component/fade-in-text"
 import { Chuva } from "../ttyai/desenho"
-import { Cabecalho, Inicio, SemModelo } from "../ttyai/inicio"
+import { Cabecalho, coluna, Inicio, SemModelo } from "../ttyai/inicio"
 
 const placeholder = {
   normal: ["Resolva um TODO do projeto", "Que tecnologias este projeto usa?", "Conserte os testes que estão falhando"],
@@ -37,6 +37,8 @@ export function Home() {
   const currentLocation = () => route.location ?? data.location.default()
   const forms = createMemo(() => data.session.form.list("global", currentLocation()) ?? [])
   let sent = false
+  // Folga fixa em cima: o campo não pula quando a lista de comandos abre ou o pedido cresce.
+  const topo = () => Math.max(dimensions().height >= 16 ? 1 : 0, Math.floor((dimensions().height - 27) / 2))
 
   // Track only the route location and (when absent) the default location; location.set
   // reads other signals internally and tracking them would re-assert the route location
@@ -83,21 +85,22 @@ export function Home() {
 
   return (
     <>
-      <box flexGrow={1} paddingLeft={1} paddingRight={1} paddingTop={dimensions().height >= 16 ? 1 : 0}>
+      <box flexGrow={1} minHeight={0} overflow="hidden" alignItems="center" paddingTop={topo()}>
         <Show when={dimensions().width >= 110}>
-          <Chuva />
+          <Chuva vao={coluna(dimensions().width)} />
         </Show>
         <Show when={dimensions().height >= 12} fallback={<box height={0} />}>
           <Cabecalho />
+          <box height={1} flexShrink={0} />
         </Show>
-        <box height={1} flexShrink={0} />
-        <SemModelo campo={ref()} />
-        <UpdateNotification width={Math.min(60, dimensions().width - 2)} />
-        <box width="100%" zIndex={1000} flexShrink={0} position="relative">
-          <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
+        <box width={coluna(dimensions().width)} flexShrink={0}>
+          <SemModelo campo={ref()} />
+          <UpdateNotification width={Math.min(60, dimensions().width - 2)} />
+          <box width="100%" zIndex={1000} flexShrink={0} position="relative">
+            <Prompt ref={bind} width={coluna(dimensions().width)} placeholders={placeholder} disabled={forms().length > 0} />
+          </box>
         </box>
         <Inicio campo={ref()} />
-        <box flexGrow={1} minHeight={0} />
       </box>
       <box width="100%" flexShrink={0}>
         <Slot path="home.footer" />

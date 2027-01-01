@@ -89,9 +89,10 @@ for (const p of ["cli", "tui", "core", "server", "util"]) for await (const f of 
 for await (const f of new Glob("packages/core/src/**/*.txt").scan({ cwd: raiz })) { const b = await ler(f); const m = marca(b); if (m !== b) await gravar(f, m) }
 
 // A tela própria da 1.2 (cabeçalho, campo entre linhas, porta reserva) vive num remendo, aplicado no fim.
-const REMENDO = "ttyai/remendos/tela-1.2.patch"
-const git = (...a: string[]) => Bun.spawnSync(["git", "apply", ...a, REMENDO], { cwd: raiz, stderr: "pipe" })
-if (git("--reverse", "--check").exitCode === 0) git("--reverse")
+// Cada versão da tela soma um remendo por cima do anterior.
+const REMENDOS = ["ttyai/remendos/tela-1.2.patch", "ttyai/remendos/tela-1.4.patch"]
+const git = (remendo: string, ...a: string[]) => Bun.spawnSync(["git", "apply", ...a, remendo], { cwd: raiz, stderr: "pipe" })
+for (const r of REMENDOS.toReversed()) if (git(r, "--reverse", "--check").exitCode === 0) git(r, "--reverse")
 
 // 3. Trocas pontuais. Se um trecho sumir numa versão nova, o roteiro avisa.
 async function ponto(a: string, de: string, para: string) {
@@ -188,6 +189,8 @@ await ponto("packages/tui/src/routes/session/permission.tsx", 'store.expanded ? 
 const rodape = "packages/tui/src/feature-plugins/sidebar/footer.tsx"
 await ponto(rodape, "Há modelos grátis de terceiros para você começar já.", "Sem chave: saia e rode ttyai local baixar. O modelo roda neste computador.")
 await ponto(rodape, ">/connect<", ">/conectar<")
-const r = git("-C1")
-if (r.exitCode !== 0) throw new Error(`O remendo da tela não entrou: ${r.stderr.toString().slice(0, 600)}`)
+for (const remendo of REMENDOS) {
+  const r = git(remendo, "-C1")
+  if (r.exitCode !== 0) throw new Error(`O remendo ${remendo} não entrou: ${r.stderr.toString().slice(0, 600)}`)
+}
 console.log("marca aplicada")

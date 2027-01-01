@@ -175,6 +175,8 @@ export function createFetch(override?: FetchHandler, events?: ReturnType<typeof 
     }
     if (url.pathname === "/provider") return json({ all: [], default: {}, connected: [] })
     if (url.pathname === "/session") return json([])
+    // A tela inicial da ttyai conta os arquivos sem commit.
+    if (url.pathname === "/api/vcs/status") return json({ data: [] })
     if (url.pathname === "/vcs") return json({ branch: "main" })
     if (url.pathname === "/api/experimental/job") return json({ data: [] })
     if (url.pathname === "/api/experimental/migration/v1") return json({ status: "completed" })

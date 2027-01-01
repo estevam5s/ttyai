@@ -1,6 +1,6 @@
 import {
   measureEditText,
-  type RGBA,
+  RGBA,
   type BoxRenderable,
   type TextareaRenderable,
   type ScrollBoxRenderable,
@@ -17,18 +17,17 @@ import {
   Index,
   Show,
   createSignal,
-  type JSX,
 } from "solid-js"
 import { createStore } from "solid-js/store"
+import { setListaAberta } from "../../ttyai/dados"
 import { useEditorContext } from "../../context/editor"
 import { useClient } from "../../context/client"
 import { useData } from "../../context/data"
 import { getScrollAcceleration } from "../../util/scroll"
 import { useTuiPaths } from "../../context/runtime"
-import { useConfig, useNewDesigns } from "../../config"
+import { useConfig } from "../../config"
 import { useLocation } from "../../context/location"
 import { useTheme } from "../../context/theme"
-import { SplitBorder } from "../../ui/border"
 import { useRenderer } from "@opentui/solid"
 import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { Locale } from "../../util/locale"
@@ -115,7 +114,6 @@ export function Autocomplete(props: {
   const dimensions = useTerminalDimensions()
   const frecency = useFrecency()
   const config = useConfig().data
-  const newDesigns = useNewDesigns()
   const paths = useTuiPaths()
   const location = useLocation()
   const [store, setStore] = createStore({
@@ -127,6 +125,9 @@ export function Autocomplete(props: {
   const [positionTick, setPositionTick] = createSignal(0)
   const [dismissedValue, setDismissedValue] = createSignal<string>()
   const [confirming, setConfirming] = createSignal<string>()
+
+  createEffect(() => setListaAberta(store.visible !== false))
+  onCleanup(() => setListaAberta(false))
 
   createEffect(() => {
     if (!store.visible) return
@@ -736,6 +737,8 @@ export function Autocomplete(props: {
   createEffect(() => {
     filter()
     setStore("selected", 0)
+    setTopo(0)
+    scroll?.scrollTo(0)
     setConfirming(undefined)
   })
 
@@ -756,10 +759,12 @@ export function Autocomplete(props: {
     })
     if (offset === scroll.scrollTop) return
     scroll.scrollBy(offset - scroll.scrollTop)
+    setTopo(offset)
   }
 
   function syncSelectionWindow() {
     if (!scroll) return
+    setTopo(scroll.scrollTop)
     const selected = reconcileSelectionWindow(store.selected, {
       count: options().length,
       limit: Math.min(height(), options().length),
@@ -982,55 +987,53 @@ export function Autocomplete(props: {
   const height = createMemo(() => {
     const count = options().length || 1
     if (!store.visible) return Math.min(10, count)
-    positionTick()
-    return Math.min(10, count, Math.max(1, props.anchor().y))
+    // A lista abre para baixo, dentro do campo: sobra espaço para a conversa em cima.
+    return Math.min(10, count, Math.max(3, dimensions().height - 15))
   })
 
+  const [topo, setTopo] = createSignal(0)
+  const abaixo = () => Math.max(0, options().length - topo() - height())
+  // Azul do item escolhido, com contraste nos temas claros e nos escuros.
+  const aceso = () => {
+    const [r, g, b] = theme.background.base.toInts()
+    return r * 0.299 + g * 0.587 + b * 0.114 > 140 ? RGBA.fromHex("#2f4fd0") : RGBA.fromHex("#9db2ff")
+  }
   let scroll: ScrollBoxRenderable | undefined
   onCleanup(() => scroll?.verticalScrollBar.off("change", syncSelectionWindow))
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
   const emptyMessage = createMemo(() => {
     const fileSearch = visibleFiles()
-    if (store.visible === "command") return "No matching commands"
+    if (store.visible === "command") return "Nenhum comando com esse nome"
     if (store.visible === "directory") {
-      if (files.loading) return "Searching…"
-      if (fileSearch.failed) return "Could not search directories. Keep typing to try again."
-      return "No matching directories"
+      if (files.loading) return "Procurando…"
+      if (fileSearch.failed) return "Não deu para procurar as pastas. Continue digitando para tentar de novo."
+      return "Nenhuma pasta com esse nome"
     }
-    if (files.loading) return "Searching…"
-    if (fileSearch.failed) return "Could not search files. Keep typing to try again."
-    return "No matching files, agents, or references"
+    if (files.loading) return "Procurando…"
+    if (fileSearch.failed) return "Não deu para procurar os arquivos. Continue digitando para tentar de novo."
+    return "Nenhum arquivo, agente ou referência com esse nome"
   })
   const emptyError = createMemo(() => store.visible === "reference" && !files.loading && visibleFiles().failed)
-  // The scrollbox paints this under the classic design; new designs paint it per row.
-  const rowBackground = () => (newDesigns() ? theme.background.raised.high : undefined)
   const labels = {
     skill: "skill",
-    agent: "agent",
-    reference: "reference",
+    agent: "agente",
+    reference: "referência",
   }
 
+  // Primeira coluna com largura fixa, para as descrições ficarem alinhadas.
+  const coluna = createMemo(() => {
+    const maior = Math.max(0, ...options().map((o) => stringWidth(o.display.trimEnd())))
+    return Math.min(maior + 3, Math.max(16, Math.floor(position().width * 0.5)))
+  })
+
   return (
-    <box
-      visible={store.visible !== false}
-      position="absolute"
-      top={position().y - height()}
-      left={position().x}
-      width={position().width}
-      zIndex={100}
-      {...SplitBorder}
-      // Under new designs each row draws its own left rail so the selected row can show the selection bar.
-      border={newDesigns() ? ["right"] : SplitBorder.border}
-      borderColor={theme.border.base}
-    >
+    <box visible={store.visible !== false} width="100%" flexShrink={0}>
       <scrollbox
         ref={(r: ScrollBoxRenderable) => {
           scroll?.verticalScrollBar.off("change", syncSelectionWindow)
           scroll = r
           scroll.verticalScrollBar.on("change", syncSelectionWindow)
         }}
-        // Under new designs rows paint the background themselves so the rail cell stays transparent like the border.
-        backgroundColor={newDesigns() ? undefined : theme.background.raised.high}
         height={height()}
         scrollbarOptions={{ visible: false }}
         scrollAcceleration={scrollAcceleration()}
@@ -1038,123 +1041,77 @@ export function Autocomplete(props: {
         <Index
           each={store.visible ? options() : []}
           fallback={
-            <AutocompleteRail enabled={newDesigns()}>
-              <box
-                paddingLeft={1}
-                paddingRight={1}
-                flexGrow={newDesigns() ? 1 : undefined}
-                backgroundColor={rowBackground()}
-              >
-                {/* Under new designs the 1-row popup keeps the message on one line, so it never scrolls past the rail. */}
-                <text
-                  fg={emptyError() ? theme.text.feedback.error.base : theme.text.muted}
-                  wrapMode={newDesigns() ? "none" : undefined}
-                >
-                  {newDesigns() ? Locale.truncate(emptyMessage(), Math.max(1, position().width - 4)) : emptyMessage()}
-                </text>
-              </box>
-            </AutocompleteRail>
+            <box paddingLeft={2} paddingRight={1}>
+              <text fg={emptyError() ? theme.text.feedback.error.base : theme.text.muted} wrapMode="none">
+                {Locale.truncate(emptyMessage(), Math.max(1, position().width - 4))}
+              </text>
+            </box>
           }
         >
           {(option, index) => {
-            const destructive = () => option().destructive
+            const ativo = () => index === store.selected
             const label = () => {
               const kind = option().kind
               return kind ? labels[kind] : undefined
             }
-            const contentWidth = () => {
-              const text = label()
-              return Math.max(1, position().width - 4 - (text ? stringWidth(text) + 2 : 0))
-            }
-            const confirmingAction = () => {
-              const action = destructive()
+            const confirmando = () => {
+              const action = option().destructive
               return action !== undefined && action.id === confirming()
             }
+            const comDescricao = () => !confirmando() && Boolean(option().description)
+            const cor = () => (confirmando() ? theme.text.feedback.error.base : ativo() ? aceso() : undefined)
             return (
-              <AutocompleteRail
-                enabled={newDesigns()}
-                color={
-                  confirmingAction()
-                    ? theme.text.feedback.error.base
-                    : index === store.selected
-                      ? theme.text.formfield.focused
-                      : undefined
-                }
+              <box
+                paddingRight={1}
+                flexDirection="row"
+                onMouseMove={() => moveTo(index)}
+                onMouseDown={() => moveTo(index)}
+                onMouseUp={() => select()}
               >
-                <box
-                  paddingLeft={1}
-                  paddingRight={1}
-                  flexGrow={newDesigns() ? 1 : undefined}
-                  backgroundColor={
-                    confirmingAction()
-                      ? theme.background.action.destructive.focused
-                      : index === store.selected
-                        ? theme.background.action.primary.focused
-                        : rowBackground()
-                  }
-                  flexDirection="row"
-                  onMouseMove={() => moveTo(index)}
-                  onMouseDown={() => moveTo(index)}
-                  onMouseUp={() => select()}
+                <text width={2} flexShrink={0} fg={cor() ?? theme.text.muted}>
+                  {ativo() ? "❯ " : "  "}
+                </text>
+                <text
+                  width={comDescricao() ? coluna() : undefined}
+                  fg={cor() ?? theme.text.base}
+                  flexShrink={0}
+                  wrapMode="none"
                 >
-                  <text
-                    fg={
-                      confirmingAction()
-                        ? theme.text.action.destructive.focused
-                        : index === store.selected
-                          ? theme.text.action.primary.focused
-                          : theme.text.base
-                    }
-                    flexShrink={0}
-                    wrapMode="none"
-                  >
-                    {Locale.truncateMiddle(
-                      confirmingAction() ? (destructive()?.confirm ?? "") : option().display,
-                      contentWidth(),
+                  {Locale.truncateMiddle(
+                    confirmando() ? (option().destructive?.confirm ?? "") : option().display.trimEnd(),
+                    Math.max(1, comDescricao() ? coluna() - 2 : position().width - 5 - (label() ? stringWidth(label()!) + 2 : 0)),
+                  )}
+                </text>
+                <Show when={comDescricao()}>
+                  <text fg={cor() ?? theme.text.muted} wrapMode="none" flexShrink={1} minWidth={0}>
+                    {Locale.truncate(
+                      option().description?.replace(/\s+/g, " ").trim() ?? "",
+                      Math.max(1, position().width - 4 - coluna() - (label() ? stringWidth(label()!) + 2 : 0)),
                     )}
                   </text>
-                  <Show when={!confirmingAction() && option().description}>
-                    <text
-                      fg={index === store.selected ? theme.text.action.primary.focused : theme.text.muted}
-                      wrapMode="none"
-                      flexShrink={1}
-                      minWidth={0}
-                    >
-                      {" " + option().description?.replace(/\s+/g, " ").trim()}
-                    </text>
-                  </Show>
-                  <Show when={!confirmingAction() && label()}>
-                    <box flexGrow={1} minWidth={2} />
-                    <text
-                      flexShrink={0}
-                      fg={index === store.selected ? theme.text.action.primary.focused : theme.text.muted}
-                    >
-                      {label()}
-                    </text>
-                  </Show>
-                </box>
-              </AutocompleteRail>
+                </Show>
+                <Show when={!confirmando() && label()}>
+                  <box flexGrow={1} minWidth={2} />
+                  <text flexShrink={0} fg={cor() ?? theme.text.muted}>
+                    {label()}
+                  </text>
+                </Show>
+              </box>
             )
           }}
         </Index>
       </scrollbox>
+      <Show when={store.visible && options().length > height()}>
+        <box flexDirection="row" justifyContent="space-between" paddingLeft={2} paddingRight={1}>
+          <text fg={theme.text.muted} wrapMode="none">
+            {[topo() > 0 ? `↑ ${topo()} acima` : "", abaixo() > 0 ? `↓ mais ${abaixo()}` : ""].filter(Boolean).join("   ")}
+          </text>
+          <Show when={position().width >= 70}>
+            <text fg={theme.text.muted} wrapMode="none">↑↓ escolher   tab completar   enter usar   esc fechar</text>
+          </Show>
+        </box>
+      </Show>
     </box>
-  )
-}
-
-// Under new designs the popup's left border is drawn per row, so the selected row's segment
-// becomes the selection bar, matching dialog rows. `color` overrides the border color.
-function AutocompleteRail(props: { enabled: boolean; color?: RGBA; children: JSX.Element }) {
-  const theme = useTheme()
-  return (
-    <Show when={props.enabled} fallback={props.children}>
-      <box flexDirection="row">
-        <text width={1} flexShrink={0} fg={props.color ?? theme.border.base}>
-          ┃
-        </text>
-        {props.children}
-      </box>
-    </Show>
   )
 }
 

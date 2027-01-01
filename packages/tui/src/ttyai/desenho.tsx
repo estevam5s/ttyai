@@ -9,21 +9,24 @@ const NADA = RGBA.fromValues(0, 0, 0, 0)
 export const LACA = RGBA.fromHex("#ff6a4a")
 const GLIFOS = Array.from("アイウエオカキクケコサシスセソ01{}[]<>/$#*+=;:")
 
-type Op = RenderableOptions<Renderable> & { fundo?: RGBA; tinta?: RGBA; animado?: boolean; so_mascara?: boolean }
+type Op = RenderableOptions<Renderable> & { fundo?: RGBA; tinta?: RGBA; animado?: boolean; so_mascara?: boolean; vao?: number }
 
 /** Chuva de código, bem apagada, atrás da tela inicial. Para sozinha quando as animações estão desligadas. */
 class ChuvaRenderable extends Renderable {
   private gotas: { x: number; y: number; v: number; n: number; s: number }[] = []
   private _fundo = NADA
   private _tinta = LACA
+  private _vao = 100
   constructor(ctx: RenderContext, o: Op) {
     super(ctx, o)
+    if (o.vao) this._vao = o.vao
     if (o.fundo) this._fundo = o.fundo
     if (o.tinta) this._tinta = o.tinta
     this.animado = o.animado ?? true
   }
   set fundo(v: RGBA) { this._fundo = v; this.requestRender() }
   set tinta(v: RGBA) { this._tinta = v; this.requestRender() }
+  set vao(v: number) { this._vao = v; this.requestRender() }
   set animado(v: boolean) { this.animationFps = v ? 12 : undefined; this.requestRender() }
   private nova(y: number) {
     return { x: Math.floor(Math.random() * this.width), y, v: 0.18 + Math.random() * 0.42, n: 4 + Math.floor(Math.random() * 9), s: Math.floor(Math.random() * 97) }
@@ -36,9 +39,10 @@ class ChuvaRenderable extends Renderable {
     this.requestRender()
   }
   protected override renderSelf(b: OptimizedBuffer) {
-    // Fica à direita: à esquerda estão o cabeçalho, o campo e as conversas.
+    // Cai dos dois lados: no meio ficam o nome, o campo e as conversas.
+    const ini = Math.floor((this.width - this._vao) / 2) - 3
     for (const g of this.gotas) {
-      if (g.x < 100) continue
+      if (g.x > ini && g.x < this.width - ini) continue
       const topo = Math.floor(g.y)
       for (let i = 0; i < g.n; i++) {
         const y = topo - i
@@ -108,12 +112,12 @@ declare module "@opentui/solid" {
   }
 }
 
-export function Chuva() {
+export function Chuva(props: { vao: number }) {
   const tema = useTheme()
   const c = useConfig()
   return (
     <box position="absolute" left={0} top={0} width="100%" height="100%" zIndex={0}>
-      <chuva_codigo width="100%" height="100%" fundo={tema.background.base} tinta={LACA} animado={c.data.animations ?? true} />
+      <chuva_codigo vao={props.vao} width="100%" height="100%" fundo={tema.background.base} tinta={LACA} animado={c.data.animations ?? true} />
     </box>
   )
 }

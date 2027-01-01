@@ -1827,7 +1827,7 @@ export function Prompt(props: PromptProps) {
     const value = (() => {
       if (store.mode === "shell") {
         if (!shell().length) return undefined
-        return `Run a command… "${shell()[store.placeholder % shell().length]}"`
+        return `Rode um comando… "${shell()[store.placeholder % shell().length]}"`
       }
       if (props.placeholder) return props.placeholder
       if (!list().length) return undefined
@@ -2084,7 +2084,56 @@ export function Prompt(props: PromptProps) {
             </box>
           </box>
         </box>
-        <box flexDirection="row" flexShrink={0} paddingLeft={1} paddingRight={1} gap={1} justifyContent="space-between">
+        {/* A lista de comandos abre embaixo do campo e toma o lugar do rodapé, como no Claude Code. */}
+      <Autocomplete
+        sessionID={props.sessionID}
+        argumentAutocomplete={(command) => (command.id === "session.cd" ? "directory" : undefined)}
+        directoryOptions={(query): AutocompleteOption[] => {
+          if (query !== "") return []
+          const projectID =
+            (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ??
+            data.location.info()?.project.id
+          if (!projectID) return []
+          return directoryRecents.list(projectID).map((item) => {
+            const value = directoryRecentValue(item.directory, paths.home)
+            return {
+              display: value,
+              value,
+              description: "recent",
+              isDirectory: true,
+              path: value,
+              absolute: item.directory,
+              destructive: {
+                id: item.directory,
+                confirm: "Aperte ctrl+d para confirmar",
+                run: () => directoryRecents.remove(projectID, item.directory),
+              },
+            }
+          })
+        }}
+        ref={(r) => {
+          setAuto(() => r)
+        }}
+        anchor={() => anchor}
+        input={() => input}
+        setPrompt={(cb) => {
+          setStore("prompt", produce(cb))
+        }}
+        setExtmark={(part, extmarkId) => {
+          setStore("extmarkToPart", (map: Map<number, PromptPartRef>) => {
+            const newMap = new Map(map)
+            newMap.set(extmarkId, part)
+            return newMap
+          })
+        }}
+        value={store.prompt.text}
+        fileStyleId={fileStyleId}
+        agentStyleId={agentStyleId}
+        skillStyleId={skillStyleId}
+        hasSkill={(id) => store.prompt.skills?.some((skill) => skill.id === id) ?? false}
+        promptPartTypeId={() => promptPartTypeId}
+      />
+        <box visible={!auto()?.visible} flexDirection="row" flexShrink={0} paddingLeft={1} paddingRight={1} gap={1} justifyContent="space-between">
           <PromptMetadataRow
             mode={store.mode}
             agent={agentLabel()}
@@ -2100,7 +2149,7 @@ export function Prompt(props: PromptProps) {
             variantAlpha={variantMetaAlpha()}
           />
         </box>
-        <box width="100%" flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
+        <box visible={!auto()?.visible} width="100%" flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
           <Slot path="prompt.footer" input={footerInput()}>
             <Slot path="prompt.footer.status" input={footerInput()}>
               <box
@@ -2186,54 +2235,6 @@ export function Prompt(props: PromptProps) {
           </Slot>
         </box>
       </box>
-      <Autocomplete
-        sessionID={props.sessionID}
-        argumentAutocomplete={(command) => (command.id === "session.cd" ? "directory" : undefined)}
-        directoryOptions={(query): AutocompleteOption[] => {
-          if (query !== "") return []
-          const projectID =
-            (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ??
-            data.location.info()?.project.id
-          if (!projectID) return []
-          return directoryRecents.list(projectID).map((item) => {
-            const value = directoryRecentValue(item.directory, paths.home)
-            return {
-              display: value,
-              value,
-              description: "recent",
-              isDirectory: true,
-              path: value,
-              absolute: item.directory,
-              destructive: {
-                id: item.directory,
-                confirm: "Aperte ctrl+d para confirmar",
-                run: () => directoryRecents.remove(projectID, item.directory),
-              },
-            }
-          })
-        }}
-        ref={(r) => {
-          setAuto(() => r)
-        }}
-        anchor={() => anchor}
-        input={() => input}
-        setPrompt={(cb) => {
-          setStore("prompt", produce(cb))
-        }}
-        setExtmark={(part, extmarkId) => {
-          setStore("extmarkToPart", (map: Map<number, PromptPartRef>) => {
-            const newMap = new Map(map)
-            newMap.set(extmarkId, part)
-            return newMap
-          })
-        }}
-        value={store.prompt.text}
-        fileStyleId={fileStyleId}
-        agentStyleId={agentStyleId}
-        skillStyleId={skillStyleId}
-        hasSkill={(id) => store.prompt.skills?.some((skill) => skill.id === id) ?? false}
-        promptPartTypeId={() => promptPartTypeId}
-      />
     </>
   )
 }

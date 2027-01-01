@@ -12,6 +12,7 @@ import Plugins from "../feature-plugins/system/plugins"
 import Storybook from "../feature-plugins/system/storybook"
 import Stats from "../feature-plugins/system/stats"
 import Central from "../ttyai/central"
+import Comecar from "../ttyai/comecar"
 import Latex from "@opencode/latex/plugin"
 import Merman from "@opencode/merman/plugin"
 
@@ -28,6 +29,7 @@ export const builtins = [
   Plugins,
   Stats,
   Central,
+  Comecar,
   Merman,
   Latex,
   // The storybook is a development tool; keep its route and palette commands out of

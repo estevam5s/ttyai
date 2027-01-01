@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js"
 import { TokenUsage } from "@opencode/schema/token-usage"
 import type { SessionInfo, SessionStatsInfo } from "@opencode/client"
 
@@ -58,8 +59,12 @@ export const DICAS = [
   "/central mostra uso, conversas, modelos e ferramentas",
   "/permissoes escolhe se a ttyai pergunta antes de agir",
   "/temas troca as cores; /animacoes liga e desliga os efeitos",
+  "/comecar abre de novo a configuração inicial",
   "/abrir muda de projeto sem sair daqui",
   "/planejar monta o passo a passo sem mexer em nada",
   "Shift+Tab troca de agente no meio da conversa",
   "/desfazer volta a última mudança",
 ]
+
+/** A lista de comandos está aberta: a tela inicial esconde o que fica embaixo. */
+export const [listaAberta, setListaAberta] = createSignal(false)

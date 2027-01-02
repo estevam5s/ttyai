@@ -1,0 +1,24 @@
+# Monta os doze pacotes da ttyai e os guarda numa versão do GitHub. A VPS baixa daqui (deploy/cli/receber.sh, no ttyai-site).
+name: pacotes
+on:
+  workflow_dispatch:
+    inputs:
+      versao: { description: "Número da versão, como 1.4.0", required: true }
+permissions: { contents: write }
+jobs:
+  montar:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.4 }
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd packages/tui typecheck
+      - run: bash ttyai/montar.sh "${{ inputs.versao }}" "$RUNNER_TEMP/saida"
+      - name: Abrir no Mac
+        run: |
+          mkdir x && tar -xzf "$RUNNER_TEMP/saida/${{ inputs.versao }}/ttyai-darwin-arm64.tar.gz" -C x
+          test "$(./x/ttyai --version | grep -c "${{ inputs.versao }}")" = 1
+      - run: gh release create "v${{ inputs.versao }}" "$RUNNER_TEMP/saida/${{ inputs.versao }}"/* --target "${{ github.sha }}" --title "ttyai ${{ inputs.versao }}" --notes "Novidades em https://ttyai.77-216-203-35.sslip.io/novidades"
+        env: { GH_TOKEN: "${{ github.token }}" }

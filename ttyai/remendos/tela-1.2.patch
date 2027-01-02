@@ -1,0 +1,854 @@
+diff --git a/packages/cli/src/server-process.ts b/packages/cli/src/server-process.ts
+index 7c38b293..a00f58c7 100644
+--- a/packages/cli/src/server-process.ts
++++ b/packages/cli/src/server-process.ts
+@@ -71,9 +71,20 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+       const config = options.mode === "service" ? yield* ServiceConfig.read() : {}
+       const hostname = options.hostname ?? config.hostname ?? "127.0.0.1"
+       const port = options.port ?? config.port ?? (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
++      // Só a porta de fábrica pode ceder o lugar; a que a pessoa escolheu é respeitada.
++      const spare =
++        registrationFile !== undefined && options.port === undefined && config.port === undefined
++          ? ServiceConfig.sparePort(registrationFile)
++          : undefined
+       const findIncumbent =
+         registrationFile !== undefined && port !== undefined
+-          ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
++          ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) }).pipe(
++              Effect.flatMap((found) =>
++                found !== undefined || spare === undefined
++                  ? Effect.succeed(found)
++                  : Service.incumbent({ file: registrationFile, url: serviceURL(hostname, spare) }),
++              ),
++            )
+           : undefined
+       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
+       // Older Desktop builds launch the service without its saved environment. This covers variables read at runtime;
+@@ -99,7 +110,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+       const instanceID = randomUUID()
+       const transform = yield* WebUi.handler()
+       const remote = { urls: [] as ReadonlyArray<string> }
+-      const launch = start(
++      const launchOn = (port: number | undefined) => start(
+         {
+           app: {
+             name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
+@@ -179,6 +190,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+         transform,
+         () => remote.urls,
+       )
++      const launch = launchOn(port)
+       const server = yield* launch.pipe(
+         Effect.catch((error) => {
+           if (findIncumbent === undefined || !addressInUse(error)) return Effect.fail(error)
+@@ -186,6 +198,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+             const bindTimeout = process.env.OPENCODE_TEST_HOME
+               ? Number(process.env.OPENCODE_SERVICE_BIND_TIMEOUT_MS)
+               : Number.NaN
++            const moveAt = Date.now() + 1_500
+             const deadline = Date.now() + (Number.isFinite(bindTimeout) && bindTimeout > 0 ? bindTimeout : 15_000)
+             while (Date.now() < deadline) {
+               const found = yield* findIncumbent.pipe(Effect.timeoutOption(deadline - Date.now()))
+@@ -193,7 +206,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+               yield* Effect.sleep("100 millis")
+               if (Date.now() >= deadline) break
+               // Failed binds close their scope; a successful bind may take longer than this window to boot.
+-              const server = yield* launch.pipe(Effect.catchIf(addressInUse, () => Effect.void))
++              const attempt = spare !== undefined && Date.now() >= moveAt ? launchOn(spare) : launch
++              const server = yield* attempt.pipe(Effect.catchIf(addressInUse, () => Effect.void))
+               if (server !== undefined) return server
+             }
+             const owner = port === undefined ? undefined : yield* PortOwner.describe(port, hostname)
+diff --git a/packages/cli/src/services/service-config.ts b/packages/cli/src/services/service-config.ts
+index 742f56e2..9e2e7593 100644
+--- a/packages/cli/src/services/service-config.ts
++++ b/packages/cli/src/services/service-config.ts
+@@ -76,9 +76,15 @@ export function defaultPort(channel = OPENCODE_CHANNEL, platform = process.platf
+   return port
+ }
+ 
++// Com a porta de fábrica ocupada por outro programa (outra conta do computador, uma cópia de teste), cada instalação
++// passa para uma porta própria. É sempre a mesma, para dois inícios ao mesmo tempo disputarem um lugar só.
++export function sparePort(file: string) {
++  return 20_000 + (Number.parseInt(Hash.fast(file).slice(0, 8), 16) % 10_000)
++}
++
+ function channelPort(channel: string) {
+-  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0xc0de
+-  if (channel === "local") return 0xc0df
++  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0x77a1
++  if (channel === "local") return 0x77a2
+   return 10_000 + (Number.parseInt(Hash.fast(channel).slice(0, 8), 16) % 50_000)
+ }
+ 
+diff --git a/packages/cli/src/ttyai.ts b/packages/cli/src/ttyai.ts
+index 3d25d6b5..5f2c5449 100644
+--- a/packages/cli/src/ttyai.ts
++++ b/packages/cli/src/ttyai.ts
+@@ -4,4 +4,11 @@ for (const [nome, valor] of Object.entries(process.env)) {
+   const motor = "OPENCODE_" + nome.slice("TTYAI_".length)
+   if (process.env[motor] === undefined) process.env[motor] = valor
+ }
++// Os modelos grátis da OpenCode só atendem o programa dela. Ficam fora da lista, para ninguém escolher um que recusa.
++process.env.OPENCODE_DISABLE_FREE_MODELS ??= "1"
++
++if (process.argv[2] === "local") {
++  const { local } = await import("./ttyai-local")
++  process.exit(await local(process.argv.slice(3)))
++}
+ export {}
+diff --git a/packages/cli/test/service.test.ts b/packages/cli/test/service.test.ts
+index a13159a3..2129f050 100644
+--- a/packages/cli/test/service.test.ts
++++ b/packages/cli/test/service.test.ts
+@@ -23,20 +23,20 @@ import { testEffect } from "../../core/test/lib/effect"
+ const it = testEffect(NodeFileSystem.layer)
+ 
+ test("managed service ports are stable per installation channel", () => {
+-  expect(ServiceConfig.defaultPort("latest", "linux")).toBe(0xc0de)
+-  expect(ServiceConfig.defaultPort("dev", "linux")).toBe(0xc0de)
+-  expect(ServiceConfig.defaultPort("beta", "linux")).toBe(0xc0de)
+-  expect(ServiceConfig.defaultPort("next", "linux")).toBe(0xc0de)
+-  expect(ServiceConfig.defaultPort("local", "linux")).toBe(0xc0df)
+-  expect(ServiceConfig.defaultPort("latest", "darwin")).toBe(0xc0de)
++  expect(ServiceConfig.defaultPort("latest", "linux")).toBe(0x77a1)
++  expect(ServiceConfig.defaultPort("dev", "linux")).toBe(0x77a1)
++  expect(ServiceConfig.defaultPort("beta", "linux")).toBe(0x77a1)
++  expect(ServiceConfig.defaultPort("next", "linux")).toBe(0x77a1)
++  expect(ServiceConfig.defaultPort("local", "linux")).toBe(0x77a2)
++  expect(ServiceConfig.defaultPort("latest", "darwin")).toBe(0x77a1)
+   expect(ServiceConfig.defaultPort("preview-a", "linux")).toBe(ServiceConfig.defaultPort("preview-a", "linux"))
+   expect(ServiceConfig.defaultPort("preview-a", "linux")).not.toBe(ServiceConfig.defaultPort("preview-b", "linux"))
+ })
+ 
+ test("managed service ports on Windows stay below the ranges Windows and WSL reserve", () => {
+-  expect(ServiceConfig.defaultPort("latest", "win32")).toBe(0x70de)
+-  expect(ServiceConfig.defaultPort("dev", "win32")).toBe(0x70de)
+-  expect(ServiceConfig.defaultPort("local", "win32")).toBe(0x70df)
++  expect(ServiceConfig.defaultPort("latest", "win32")).toBe(0x77a1)
++  expect(ServiceConfig.defaultPort("dev", "win32")).toBe(0x77a1)
++  expect(ServiceConfig.defaultPort("local", "win32")).toBe(0x77a2)
+   const ports = Array.from({ length: 200 }, (_, index) => ({
+     windows: ServiceConfig.defaultPort(`preview-${index}`, "win32"),
+     linux: ServiceConfig.defaultPort(`preview-${index}`, "linux"),
+diff --git a/packages/core/src/plugin/provider.ts b/packages/core/src/plugin/provider.ts
+index 8ba3644c..0051a027 100644
+--- a/packages/core/src/plugin/provider.ts
++++ b/packages/core/src/plugin/provider.ts
+@@ -35,6 +35,7 @@ import { PoePlugin } from "./provider/poe.js"
+ import { PortkeyPlugin } from "./provider/portkey.js"
+ import { PromptCacheKeyPlugin } from "./provider/prompt-cache-key.js"
+ import { SapAICorePlugin } from "./provider/sap-ai-core.js"
++import { TtyaiLocalPlugin } from "./provider/ttyai-local.js"
+ import { VLLMPlugin } from "./provider/vllm.js"
+ import { XAIPlugin } from "./provider/xai.js"
+ import type { PluginInternal } from "./internal.js"
+@@ -61,6 +62,7 @@ export const ProviderPlugins: PluginInternal.InternalPlugin[] = [
+   NeonPlugin,
+   NvidiaPlugin,
+   OllamaPlugin,
++  TtyaiLocalPlugin,
+   OpencodePlugin,
+   SnowflakeCortexPlugin,
+   OpenAIPlugin,
+diff --git a/packages/tui/src/component/dialog-model-free.tsx b/packages/tui/src/component/dialog-model-free.tsx
+index 1eaba2c0..2f37cea5 100644
+--- a/packages/tui/src/component/dialog-model-free.tsx
++++ b/packages/tui/src/component/dialog-model-free.tsx
+@@ -64,7 +64,7 @@ export function DialogFreeModels(props: {
+         },
+         {
+           command: "model.dialog.favorite",
+-          title: (option) => (isFavorite(option?.value) ? "unfavorite" : "favorite"),
++          title: (option) => (isFavorite(option?.value) ? "tirar dos favoritos" : "favoritar"),
+           onTrigger: (option) => local.model.toggleFavorite(option.value),
+         },
+       ]}
+diff --git a/packages/tui/src/component/prompt/index.tsx b/packages/tui/src/component/prompt/index.tsx
+index 6e1001f3..930b6ea7 100644
+--- a/packages/tui/src/component/prompt/index.tsx
++++ b/packages/tui/src/component/prompt/index.tsx
+@@ -15,7 +15,6 @@ import { useLocal } from "../../context/local"
+ import { useTheme, useThemes } from "../../context/theme"
+ import { tint } from "../../theme/color"
+ import { createAnimatable, tween } from "../../ui/animation"
+-import { EmptyBorder, SplitBorder } from "../../ui/border"
+ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
+ import { useClipboard } from "../../context/clipboard"
+ import { Spinner } from "../spinner"
+@@ -175,7 +174,7 @@ export function PromptInterruptStatus(props: {
+     <text fg={props.armed ? armedColor() : props.text} wrapMode="none" truncate flexShrink={1}>
+       esc{" "}
+       <span style={{ fg: props.armed ? armedColor() : props.subdued }}>
+-        {props.armed ? "de novo para interromper" : "interrupt"}
++        {props.armed ? "de novo para interromper" : "interrompe"}
+       </span>
+     </text>
+   )
+@@ -1817,7 +1816,6 @@ export function Prompt(props: PromptProps) {
+   createEffect(() => {
+     if (agentLabel()) revealedPromptMetadata.add(local)
+   })
+-  const borderHighlight = createMemo(() => tint(theme.border.base, highlight(), agentMetaAlpha()))
+   const paneWidth = () => props.width ?? dimensions().width
+   const footerInput = () => ({
+     sessionID: props.sessionID,
+@@ -1889,29 +1887,18 @@ export function Prompt(props: PromptProps) {
+   })
+   const maxHeight = createMemo(() => Math.max(6, Math.floor(dimensions().height / 3)))
+ 
+-  const promptBg = createMemo(() => theme.decrease(theme.background.raised.base))
+ 
+   return (
+     <>
+       <box ref={(r: BoxRenderable) => (anchor = r)} visible={props.visible !== false} width="100%">
++        {/* O campo fica entre duas linhas, com a seta na frente. O modo e o modelo vão embaixo. */}
+         <box
+           width="100%"
+-          border={["left"]}
+-          borderColor={borderHighlight()}
+-          customBorderChars={{
+-            ...SplitBorder.customBorderChars,
+-            bottomLeft: "╹",
+-          }}
++          border={["top", "bottom"]}
++          borderStyle="single"
++          borderColor={store.mode === "shell" ? highlight() : theme.border.base}
+         >
+-          <box
+-            paddingLeft={paneWidth() < 44 ? 1 : 2}
+-            paddingRight={paneWidth() < 44 ? 1 : 2}
+-            paddingTop={1}
+-            flexShrink={0}
+-            backgroundColor={promptBg()}
+-            flexGrow={1}
+-            width="100%"
+-          >
++          <box paddingLeft={1} paddingRight={1} flexShrink={0} flexGrow={1} width="100%">
+             <Show when={richMedia() && config.prompt?.image_preview !== false && draftMedia().length > 0}>
+               <box
+                 width="100%"
+@@ -1997,8 +1984,12 @@ export function Prompt(props: PromptProps) {
+                 </Show>
+               </box>
+             </Show>
++            <box flexDirection="row" width="100%" gap={1}>
++            <text flexShrink={0} fg={highlight()}>{store.mode === "shell" ? "!" : "❯"}</text>
+             <textarea
+-              width="100%"
++              flexGrow={1}
++              flexShrink={1}
++              minWidth={0}
+               placeholder={placeholderText()}
+               placeholderColor={theme.text.muted}
+               textColor={muted() ? theme.text.muted : theme.text.base}
+@@ -2090,51 +2081,26 @@ export function Prompt(props: PromptProps) {
+               cursorColor={disabled() ? theme.background.raised.base : theme.text.base}
+               syntaxStyle={syntax()}
+             />
+-            <box flexDirection="row" flexShrink={0} paddingTop={1} gap={1} justifyContent="space-between">
+-              <PromptMetadataRow
+-                mode={store.mode}
+-                agent={agentLabel()}
+-                auto={local.permission.mode === "autoaccept"}
+-                model={promptDisplay().modelLabel}
+-                provider={promptDisplay().providerLabel}
+-                variant={promptDisplay().variant}
+-                limit={limit()}
+-                muted={!!muted()}
+-                highlight={highlight()}
+-                agentAlpha={agentMetaAlpha()}
+-                modelAlpha={modelMetaAlpha()}
+-                variantAlpha={variantMetaAlpha()}
+-              />
+             </box>
+           </box>
+         </box>
+-        <box
+-          height={1}
+-          border={["left"]}
+-          borderColor={borderHighlight()}
+-          customBorderChars={{
+-            ...EmptyBorder,
+-            vertical: promptBg().a !== 0 ? "╹" : " ",
+-          }}
+-        >
+-          <box
+-            height={1}
+-            border={["bottom"]}
+-            borderColor={promptBg()}
+-            customBorderChars={
+-              promptBg().a !== 0
+-                ? {
+-                    ...EmptyBorder,
+-                    horizontal: "▀",
+-                  }
+-                : {
+-                    ...EmptyBorder,
+-                    horizontal: " ",
+-                  }
+-            }
++        <box flexDirection="row" flexShrink={0} paddingLeft={1} paddingRight={1} gap={1} justifyContent="space-between">
++          <PromptMetadataRow
++            mode={store.mode}
++            agent={agentLabel()}
++            auto={local.permission.mode === "autoaccept"}
++            model={promptDisplay().modelLabel}
++            provider={promptDisplay().providerLabel}
++            variant={promptDisplay().variant}
++            limit={limit()}
++            muted={!!muted()}
++            highlight={highlight()}
++            agentAlpha={agentMetaAlpha()}
++            modelAlpha={modelMetaAlpha()}
++            variantAlpha={variantMetaAlpha()}
+           />
+         </box>
+-        <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
++        <box width="100%" flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
+           <Slot path="prompt.footer" input={footerInput()}>
+             <Slot path="prompt.footer.status" input={footerInput()}>
+               <box
+diff --git a/packages/tui/src/routes/home.tsx b/packages/tui/src/routes/home.tsx
+index 6f11882f..512085c0 100644
+--- a/packages/tui/src/routes/home.tsx
++++ b/packages/tui/src/routes/home.tsx
+@@ -1,6 +1,5 @@
+ import { Prompt, type PromptRef } from "../component/prompt"
+ import { createEffect, createMemo, createSignal, onMount, Show, untrack } from "solid-js"
+-import { Logo } from "../component/logo"
+ import { useArgs } from "../context/args"
+ import { useRouteData } from "../context/route"
+ import { usePromptRef } from "../context/prompt"
+@@ -15,8 +14,8 @@ import { useTheme } from "../context/theme"
+ import { useUpdateNotification } from "../context/update-notification"
+ import { useExit } from "../context/exit"
+ import { FadeInText } from "../component/fade-in-text"
+-import { Chuva, LogoVivo } from "../ttyai/desenho"
+-import { Inicio } from "../ttyai/inicio"
++import { Chuva } from "../ttyai/desenho"
++import { Cabecalho, Inicio, SemModelo } from "../ttyai/inicio"
+ 
+ const placeholder = {
+   normal: ["Resolva um TODO do projeto", "Que tecnologias este projeto usa?", "Conserte os testes que estão falhando"],
+@@ -34,7 +33,6 @@ export function Home() {
+   const data = useData()
+   const location = useLocation()
+   const dimensions = useTerminalDimensions()
+-  const [logoWidth, setLogoWidth] = createSignal(0)
+   // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
+   const currentLocation = () => route.location ?? data.location.default()
+   const forms = createMemo(() => data.session.form.list("global", currentLocation()) ?? [])
+@@ -85,28 +83,17 @@ export function Home() {
+ 
+   return (
+     <>
+-      <box
+-        flexGrow={1}
+-        alignItems="center"
+-        paddingLeft={dimensions().width < 44 ? 1 : 2}
+-        paddingRight={dimensions().width < 44 ? 1 : 2}
+-      >
+-        <Chuva />
+-        <box flexGrow={1} minHeight={0} />
+-        <box height={3} minHeight={0} flexShrink={1} />
+-        <box
+-          flexShrink={0}
+-          onSizeChange={function () {
+-            setLogoWidth(this.width)
+-          }}
+-        >
+-          <Show when={dimensions().width >= 44 && dimensions().height >= 12} fallback={<Logo />}>
+-            <LogoVivo />
+-          </Show>
+-        </box>
++      <box flexGrow={1} paddingLeft={1} paddingRight={1} paddingTop={dimensions().height >= 16 ? 1 : 0}>
++        <Show when={dimensions().width >= 110}>
++          <Chuva />
++        </Show>
++        <Show when={dimensions().height >= 12} fallback={<box height={0} />}>
++          <Cabecalho />
++        </Show>
+         <box height={1} flexShrink={0} />
+-        <UpdateNotification width={logoWidth()} />
+-        <box width="100%" maxWidth={75} zIndex={1000} paddingTop={1} flexShrink={0} position="relative">
++        <SemModelo campo={ref()} />
++        <UpdateNotification width={Math.min(60, dimensions().width - 2)} />
++        <box width="100%" zIndex={1000} flexShrink={0} position="relative">
+           <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
+         </box>
+         <Inicio campo={ref()} />
+@@ -151,7 +138,8 @@ function UpdateNotification(props: { width: number }) {
+             <box
+               flexShrink={0}
+               flexDirection="row"
+-              justifyContent="center"
++              justifyContent="flex-start"
++              paddingLeft={2}
+               width={props.width}
+               maxWidth="100%"
+               gap={1}
+diff --git a/packages/tui/src/routes/session/index.tsx b/packages/tui/src/routes/session/index.tsx
+index 30f20be2..97577369 100644
+--- a/packages/tui/src/routes/session/index.tsx
++++ b/packages/tui/src/routes/session/index.tsx
+@@ -1294,14 +1294,14 @@ export function Session(props: {
+       title: "Meia página acima",
+       group: "Sessão",
+       palette: undefined,
+-      run: () => moveTranscript(-scroll.height / 2),
++      run: () => moveTranscript(-Math.floor(scroll.height / 2)),
+     },
+     {
+       id: "session.half.page.down",
+       title: "Meia página abaixo",
+       group: "Sessão",
+       palette: undefined,
+-      run: () => moveTranscript(scroll.height / 2),
++      run: () => moveTranscript(Math.floor(scroll.height / 2)),
+     },
+   ]
+ 
+@@ -3074,9 +3074,6 @@ function UserMessage(props: { message: SessionMessageUser }) {
+   return (
+     <Show when={props.message.text.trim() || files().length || skills().length}>
+       <box
+-        border={["left"]}
+-        borderColor={delivery() ? theme.border.base : color()}
+-        customBorderChars={SplitBorder.customBorderChars}
+         backgroundColor={ctx.raised?.() ? theme.decrease(theme.background.raised.base) : theme.background.raised.base}
+       >
+         <Show when={richMedia()} fallback={<SessionImages images={images()} paddingLeft={2} />}>
+@@ -3113,10 +3110,8 @@ function UserMessage(props: { message: SessionMessageUser }) {
+             const messageID = props.message.id
+             dialog.replace(() => <DialogMessage messageID={messageID} sessionID={ctx.sessionID} />)
+           }}
+-          paddingTop={1}
+-          paddingBottom={1}
+-          paddingLeft={2}
+-          paddingRight={2}
++          paddingLeft={1}
++          paddingRight={1}
+           backgroundColor={
+             ctx.raised?.()
+               ? hover()
+@@ -3128,10 +3123,15 @@ function UserMessage(props: { message: SessionMessageUser }) {
+           }
+           flexShrink={0}
+         >
+-          <FindText
+-            part={{ messageID: props.message.id, partID: "message", text: props.message.text }}
+-            fg={theme.text.base}
+-          />
++          <box flexDirection="row" gap={1}>
++            <text flexShrink={0} fg={delivery() ? theme.text.muted : color()}>❯</text>
++            <box flexGrow={1} flexShrink={1} minWidth={0}>
++              <FindText
++                part={{ messageID: props.message.id, partID: "message", text: props.message.text }}
++                fg={theme.text.base}
++              />
++            </box>
++          </box>
+           <Show when={skills().length}>
+             <box flexDirection="row" paddingTop={1} gap={1} flexWrap="wrap">
+               <For each={skills()}>
+diff --git a/packages/tui/src/routes/session/sidebar.tsx b/packages/tui/src/routes/session/sidebar.tsx
+index 2a8a385f..c71dd285 100644
+--- a/packages/tui/src/routes/session/sidebar.tsx
++++ b/packages/tui/src/routes/session/sidebar.tsx
+@@ -3,7 +3,7 @@ import { createMemo, Show } from "solid-js"
+ import { useTheme } from "../../context/theme"
+ import { useConfig } from "../../config"
+ import { Slot } from "../../plugin/render"
+-import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
++import { displayLabel } from "@opencode/util/session-title-fallback"
+ import { TextAttributes } from "@opentui/core"
+ import "../../component/title-shimmer"
+ 
+@@ -34,7 +34,7 @@ export function Sidebar(props: { sessionID: string }) {
+             fg={theme.text.base}
+             rename={{
+               pending: data.session.title.pending(props.sessionID),
+-              title: withTimestampedFallback(session()),
++              title: displayLabel(session()),
+             }}
+             enabled={config.animations ?? true}
+             backdrop={theme.background.raised.base}
+@@ -44,7 +44,7 @@ export function Sidebar(props: { sessionID: string }) {
+                 : TextAttributes.BOLD
+             }
+           >
+-            {withTimestampedFallback(session())}
++            {displayLabel(session())}
+           </title_shimmer>
+         </box>
+         <scrollbox
+diff --git a/packages/tui/src/ttyai/desenho.tsx b/packages/tui/src/ttyai/desenho.tsx
+index d5838d34..86e60369 100644
+--- a/packages/tui/src/ttyai/desenho.tsx
++++ b/packages/tui/src/ttyai/desenho.tsx
+@@ -9,7 +9,7 @@ const NADA = RGBA.fromValues(0, 0, 0, 0)
+ export const LACA = RGBA.fromHex("#ff6a4a")
+ const GLIFOS = Array.from("アイウエオカキクケコサシスセソ01{}[]<>/$#*+=;:")
+ 
+-type Op = RenderableOptions<Renderable> & { fundo?: RGBA; tinta?: RGBA; animado?: boolean }
++type Op = RenderableOptions<Renderable> & { fundo?: RGBA; tinta?: RGBA; animado?: boolean; so_mascara?: boolean }
+ 
+ /** Chuva de código, bem apagada, atrás da tela inicial. Para sozinha quando as animações estão desligadas. */
+ class ChuvaRenderable extends Renderable {
+@@ -36,10 +36,9 @@ class ChuvaRenderable extends Renderable {
+     this.requestRender()
+   }
+   protected override renderSelf(b: OptimizedBuffer) {
+-    // Fica nas laterais: no meio estão o logo, o campo e as conversas.
+-    const meio = this.width / 2
++    // Fica à direita: à esquerda estão o cabeçalho, o campo e as conversas.
+     for (const g of this.gotas) {
+-      if (Math.abs(g.x - meio) < 42) continue
++      if (g.x < 100) continue
+       const topo = Math.floor(g.y)
+       for (let i = 0; i < g.n; i++) {
+         const y = topo - i
+@@ -54,6 +53,7 @@ class ChuvaRenderable extends Renderable {
+ 
+ const LARG = Math.max(...logo.left.map((l) => l.length)) + 1 + Math.max(...logo.right.map((l) => l.length))
+ const ALT = logo.left.length
++const MASC = Math.max(...logo.left.map((l) => l.length))
+ 
+ /** O ninja entra coluna por coluna, pisca e recebe um brilho de tempos em tempos. */
+ class LogoVivoRenderable extends Renderable {
+@@ -61,14 +61,17 @@ class LogoVivoRenderable extends Renderable {
+   private _fundo = NADA
+   private _tinta = LACA
+   private _animado = true
++  private soMascara = false
+   constructor(ctx: RenderContext, o: Op) {
+     super(ctx, { ...o, width: LARG, height: ALT })
++    if (o.so_mascara) this.so_mascara = true
+     if (o.fundo) this._fundo = o.fundo
+     if (o.tinta) this._tinta = o.tinta
+     this.animado = o.animado ?? true
+   }
+   set fundo(v: RGBA) { this._fundo = v; this.requestRender() }
+   set tinta(v: RGBA) { this._tinta = v; this.requestRender() }
++  set so_mascara(v: boolean) { this.soMascara = v; this.width = v ? MASC : LARG; this.requestRender() }
+   set animado(v: boolean) { this._animado = v; this.animationFps = v ? 24 : undefined; this.requestRender() }
+   protected override onAnimationTick(d: number) { this.t += d; this.requestRender() }
+   protected override renderSelf(b: OptimizedBuffer) {
+@@ -78,7 +81,7 @@ class LogoVivoRenderable extends Renderable {
+     const piscando = this._animado && t > 1200 && t % 3700 > 3560
+     const meio = logo.left[0]!.length
+     for (let y = 0; y < ALT; y++) {
+-      const linha = logo.left[y]!.padEnd(meio) + " " + (logo.right[y] ?? "")
++      const linha = logo.left[y]!.padEnd(meio) + (this.soMascara ? "" : " " + (logo.right[y] ?? ""))
+       for (let x = 0; x < linha.length; x++) {
+         if (x > frente) break
+         let c = linha[x]!
+@@ -120,3 +123,10 @@ export function LogoVivo() {
+   const c = useConfig()
+   return <logo_vivo fundo={tema.background.base} tinta={tema.text.base} animado={c.data.animations ?? true} />
+ }
++
++/** Só a máscara, para o cabeçalho. */
++export function Mascara() {
++  const tema = useTheme()
++  const c = useConfig()
++  return <logo_vivo so_mascara fundo={tema.background.base} tinta={tema.text.base} animado={c.data.animations ?? true} />
++}
+diff --git a/packages/tui/src/ttyai/inicio.tsx b/packages/tui/src/ttyai/inicio.tsx
+index b3dd6de9..fcc61358 100644
+--- a/packages/tui/src/ttyai/inicio.tsx
++++ b/packages/tui/src/ttyai/inicio.tsx
+@@ -1,54 +1,95 @@
+ import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
++import { TextAttributes } from "@opentui/core"
+ import { useTheme } from "../context/theme"
+ import { useData } from "../context/data"
+ import { useRoute } from "../context/route"
++import { useLocal } from "../context/local"
+ import { useLocation } from "../context/location"
+-import { usePermission } from "../context/permission"
++import { useTuiApp, useTuiPaths } from "../context/runtime"
+ import { useTerminalDimensions } from "../util/terminal-dimensions"
++import { abbreviateHome } from "../util/path-format"
+ import type { PromptRef } from "../component/prompt"
+ import { ACOES, cortar, DICAS, ha, recentes } from "./dados"
+-import { LACA } from "./desenho"
++import { LACA, Mascara } from "./desenho"
+ 
+-/** O que aparece abaixo do campo: ações, conversas recentes e o estado do projeto. Some em janela pequena. */
++/** Cabeçalho da tela inicial: a máscara, a versão, o modelo e a pasta. Cabe em 4 linhas. */
++export function Cabecalho() {
++  const tema = useTheme()
++  const data = useData()
++  const app = useTuiApp()
++  const pastas = useTuiPaths()
++  const local = useLocal()
++  const lugar = useLocation()
++  const tela = useTerminalDimensions()
++  const util = () => tela().width - 20
++  const modelo = () => (local.model.current() ? local.model.parsed() : undefined)
++  const pasta = () => {
++    const d = lugar.current?.directory ?? data.location.default().directory
++    const ramo = data.location.vcs.info(lugar.current)?.branch.current
++    return cortar(abbreviateHome(d, pastas.home) + (ramo ? ` (${ramo})` : ""), util())
++  }
++  return (
++    <box flexDirection="row" gap={2} flexShrink={0} zIndex={1}>
++      <Show when={tela().width >= 44}>
++        <Mascara />
++      </Show>
++      <box flexGrow={1} minWidth={0}>
++        <text wrapMode="none" fg={tema.text.muted}>
++          <span style={{ fg: tema.text.base, attributes: TextAttributes.BOLD }}>ttyai</span> v{app.version}
++        </text>
++        <Show
++          when={modelo()}
++          fallback={
++            <text wrapMode="none" fg={tema.text.muted}>
++              {local.model.catalogReady ? "Nenhum modelo ligado ainda" : "Procurando modelos…"}
++            </text>
++          }
++        >
++          {(m) => (
++            <text wrapMode="none" truncate fg={tema.text.muted}>
++              {m().model} · {m().provider}
++            </text>
++          )}
++        </Show>
++        <text wrapMode="none" truncate fg={tema.text.muted}>{pasta()}</text>
++      </box>
++    </box>
++  )
++}
++
++/** Sem modelo, a primeira tela diz como ter um, começando pelo que não pede conta. */
++export function SemModelo(props: { campo: PromptRef | undefined }) {
++  const tema = useTheme()
++  const local = useLocal()
++  const por = (texto: string) => () => props.campo?.set({ text: texto, files: [], agents: [], pasted: [] })
++  return (
++    <Show when={local.model.catalogReady && !local.model.current()}>
++      <box border borderStyle="rounded" borderColor={LACA} paddingLeft={1} paddingRight={1} title=" Escolha de onde vem a IA " titleColor={LACA} flexShrink={0} zIndex={1}>
++        <text fg={tema.text.base}><span style={{ fg: LACA }}>1 </span>Neste computador, sem chave: saia e rode <b>ttyai local baixar</b></text>
++        <text fg={tema.text.base} onMouseUp={por("/conectar ")}><span style={{ fg: LACA }}>2 </span>Com o seu Claude Code: <b>/conectar</b>, depois Claude Agent</text>
++        <text fg={tema.text.base} onMouseUp={por("/conectar ")}><span style={{ fg: LACA }}>3 </span>Com uma conta ou chave: <b>/conectar</b> (GPT, Gemini, NVIDIA e outras)</text>
++        <text fg={tema.text.muted}>O que você baixou na Batuta ou no Ollama aparece sozinho.</text>
++      </box>
++    </Show>
++  )
++}
++
++/** O que aparece abaixo do campo: conversas recentes, ações e uma dica. Some em janela pequena. */
+ export function Inicio(props: { campo: PromptRef | undefined }) {
+   const tema = useTheme()
+   const data = useData()
+   const rota = useRoute()
+-  const local = useLocation()
+-  const modo = usePermission()
+   const tela = useTerminalDimensions()
+   const [sobre, setSobre] = createSignal("")
+   const [dica, setDica] = createSignal(Math.floor(Math.random() * DICAS.length))
+   const rel = setInterval(() => setDica((d) => (d + 1) % DICAS.length), 9000)
+   onCleanup(() => clearInterval(rel))
+-  const largura = () => Math.min(75, tela().width - 4)
+-  const conversas = createMemo(() => recentes(data.session.list(), tela().height >= 34 ? 5 : 3))
+-  const ramo = () => data.location.vcs.info(local.current)?.branch.current
+-  const modelos = () => data.location.model.list(local.current)?.length ?? 0
+-  const skills = () => data.location.skill.list(local.current)?.length ?? 0
++  const largura = () => Math.min(96, tela().width - 4)
++  const conversas = createMemo(() => recentes(data.session.list(), tela().height >= 30 ? 6 : 3))
+ 
+   return (
+-    <Show when={tela().height >= 24 && tela().width >= 60}>
+-      <box width={largura()} flexShrink={0} paddingTop={1} gap={1} zIndex={1}>
+-        <box flexDirection="row" justifyContent="space-between">
+-          <For each={ACOES}>
+-            {(a) => (
+-              <box
+-                paddingLeft={1}
+-                paddingRight={1}
+-                backgroundColor={sobre() === a.nome ? tema.background.action.primary.hovered : undefined}
+-                onMouseOver={() => setSobre(a.nome)}
+-                onMouseOut={() => setSobre("")}
+-                onMouseUp={() => props.campo?.set({ text: `/${a.nome} `, files: [], agents: [], pasted: [] })}
+-              >
+-                <text fg={tema.text.base} selectable={false}>
+-                  <span style={{ fg: LACA }}>/</span>
+-                  {a.nome}
+-                </text>
+-              </box>
+-            )}
+-          </For>
+-        </box>
++    <Show when={tela().height >= 20 && tela().width >= 50}>
++      <box width={largura()} flexShrink={0} paddingTop={1} paddingLeft={2} gap={1} zIndex={1}>
+         <Show when={conversas().length > 0}>
+           <box>
+             <text fg={tema.text.muted}>Continuar de onde parou</text>
+@@ -72,22 +113,26 @@ export function Inicio(props: { campo: PromptRef | undefined }) {
+             </For>
+           </box>
+         </Show>
+-        <box flexDirection="row" justifyContent="space-between">
+-          <text fg={tema.text.muted} wrapMode="none">
+-            <span style={{ fg: LACA }}>● </span>
+-            {DICAS[dica()]}
+-          </text>
+-        </box>
+-        <box flexDirection="row" justifyContent="flex-end" marginTop={-1}>
+-          <Show when={largura() >= 70 && DICAS[dica()]!.length < 42}>
+-            <text fg={tema.text.muted} wrapMode="none">
+-              {[ramo() && `git ${cortar(ramo()!, 14)}`, modelos() && `${modelos()} modelos`, skills() && `${skills()} skills`].filter(Boolean).join(" · ")}
+-            </text>
+-          </Show>
++        <box flexDirection="row" gap={2}>
++          <For each={ACOES.slice(0, largura() >= 72 ? 6 : 4)}>
++            {(a) => (
++              <text
++                fg={sobre() === a.nome ? tema.text.base : tema.text.muted}
++                selectable={false}
++                onMouseOver={() => setSobre(a.nome)}
++                onMouseOut={() => setSobre("")}
++                onMouseUp={() => props.campo?.set({ text: `/${a.nome} `, files: [], agents: [], pasted: [] })}
++              >
++                <span style={{ fg: LACA }}>/</span>
++                {a.nome}
++              </text>
++            )}
++          </For>
+         </box>
+-        <Show when={modo.mode === "autoaccept"}>
+-          <text fg={tema.text.feedback.warning.base}>Agindo sem perguntar. /permissoes volta a perguntar.</text>
+-        </Show>
++        <text fg={tema.text.muted} wrapMode="none">
++          <span style={{ fg: LACA }}>※ </span>
++          {DICAS[dica()]}
++        </text>
+       </box>
+     </Show>
+   )
+diff --git a/packages/tui/test/session-panel.test.tsx b/packages/tui/test/session-panel.test.tsx
+index 6bdf9a43..b1b9f5c8 100644
+--- a/packages/tui/test/session-panel.test.tsx
++++ b/packages/tui/test/session-panel.test.tsx
+@@ -62,7 +62,7 @@ test("/diff focuses the production session panel without sending typing to the p
+ 
+ test("repeated fullscreen toggles retain the viewer, transcript, scroll, and reviewed files", async () => {
+   await using state = await tmpdir()
+-  await using setup = await createSessionFixture(state.path)
++  await using setup = await createSessionFixture(state.path, { height: 24 })
+   await ready(setup)
+   const prompt = editor(setup)
+   const transcript = node(setup, "msg_panel_11")
+@@ -552,6 +552,7 @@ async function createSessionFixture(
+   state: string,
+   input: {
+     width?: number
++    height?: number
+     tabs?: Config.Info["tabs"]
+     diffs?: Config.Info["diffs"]
+     keybinds?: Config.Info["keybinds"]
+@@ -602,7 +603,7 @@ async function createSessionFixture(
+   }
+   const setup = await createAppFixture({
+     width: input.width ?? 160,
+-    height: 36,
++    height: input.height ?? 36,
+     state,
+     args: { sessionID: session.id },
+     config: {
+diff --git a/packages/util/src/session-title-fallback.ts b/packages/util/src/session-title-fallback.ts
+index 30b9249b..8e560814 100644
+--- a/packages/util/src/session-title-fallback.ts
++++ b/packages/util/src/session-title-fallback.ts
+@@ -17,8 +17,9 @@ export function withTimestampedFallback(info: Info) {
+ 
+ /** Supplies a compact human label and collapses historical timestamped fallbacks. */
+ export function displayLabel(info: Pick<Info, "title" | "parentID">) {
+-  if (!info.title) return info.parentID ? "Child session" : "New session"
+-  return info.title.match(pattern)?.[1] ?? info.title
++  const antigo = info.title?.match(pattern)?.[1]
++  if (!info.title || antigo) return info.parentID || antigo === "Child session" ? "Conversa auxiliar" : "Conversa nova"
++  return info.title
+ }
+ 
+ /** Recognizes missing and historical root or child fallback titles. */
+diff --git a/packages/util/test/session-title-fallback.test.ts b/packages/util/test/session-title-fallback.test.ts
+index d55f1099..31a17629 100644
+--- a/packages/util/test/session-title-fallback.test.ts
++++ b/packages/util/test/session-title-fallback.test.ts
+@@ -13,12 +13,12 @@ describe("SessionTitleFallback", () => {
+   })
+ 
+   test("supplies compact display labels", () => {
+-    expect(SessionTitleFallback.displayLabel(root)).toBe("New session")
+-    expect(SessionTitleFallback.displayLabel(child)).toBe("Child session")
+-    expect(SessionTitleFallback.displayLabel({ title: "", parentID: "ses_parent" })).toBe("Child session")
+-    expect(SessionTitleFallback.displayLabel({ title: "New session - 2026-07-30T18:45:03.662Z" })).toBe("New session")
++    expect(SessionTitleFallback.displayLabel(root)).toBe("Conversa nova")
++    expect(SessionTitleFallback.displayLabel(child)).toBe("Conversa auxiliar")
++    expect(SessionTitleFallback.displayLabel({ title: "", parentID: "ses_parent" })).toBe("Conversa auxiliar")
++    expect(SessionTitleFallback.displayLabel({ title: "New session - 2026-07-30T18:45:03.662Z" })).toBe("Conversa nova")
+     expect(SessionTitleFallback.displayLabel({ title: "Child session - 2026-07-30T18:45:03.662Z" })).toBe(
+-      "Child session",
++      "Conversa auxiliar",
+     )
+     expect(SessionTitleFallback.displayLabel({ title: "Generated title" })).toBe("Generated title")
+   })
+diff --git a/packages/cli/src/commands/handlers/default.ts b/packages/cli/src/commands/handlers/default.ts
+index 8e875ced..dbcbaf58 100644
+--- a/packages/cli/src/commands/handlers/default.ts
++++ b/packages/cli/src/commands/handlers/default.ts
+@@ -16,6 +16,7 @@ import { Service } from "@opencode/client/effect/service"
+ import { OpenCode } from "@opencode/client/promise"
+ import { findSession } from "../../session-target"
+ import { errorMessage } from "../../util/error"
++import { carregando } from "../../ttyai-carregando"
+ 
+ export default Runtime.handler(Commands, (input) =>
+   Effect.gen(function* () {
+@@ -46,6 +47,8 @@ export default Runtime.handler(Commands, (input) =>
+       Effect.forever,
+       Effect.forkScoped,
+     )
++    let apaga = () => {}
++    yield* Effect.addFinalizer(() => Effect.sync(() => apaga()))
+     const server = yield* ServerConnection.resolve({
+       server: requestedServer,
+       standalone: input.standalone,
+@@ -53,10 +56,10 @@ export default Runtime.handler(Commands, (input) =>
+       onStart: (reason, previousVersion) => {
+         Queue.offerUnsafe(serviceStarts, { reason, previousVersion })
+         if (reason === "version-mismatch" && preflight.begin(previousVersion)) return
+-        process.stderr.write(
++        apaga = carregando(
+           reason === "version-mismatch"
+-            ? "Reiniciando o servidor em segundo plano (versão diferente)...\n"
+-            : "Iniciando o servidor em segundo plano...\n",
++            ? "Reiniciando o servidor em segundo plano (versão diferente)..."
++            : "Iniciando o servidor em segundo plano...",
+         )
+       },
+     }).pipe(
+@@ -109,6 +112,7 @@ export default Runtime.handler(Commands, (input) =>
+     const service = server.service
+     const channel = process.env.OPENCODE_TUI_CHANNEL ?? OPENCODE_CHANNEL
+     const { run } = yield* Effect.promise(() => import("@opencode/tui"))
++    apaga()
+     yield* run({
+       app: {
+         name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
+diff --git a/packages/cli/src/commands/handlers/models.ts b/packages/cli/src/commands/handlers/models.ts
+index 1712599b..96690c40 100644
+--- a/packages/cli/src/commands/handlers/models.ts
++++ b/packages/cli/src/commands/handlers/models.ts
+@@ -22,6 +22,8 @@ export default Runtime.handler(
+         .map((model) => `${model.providerID}/${model.id}`)
+         .toSorted((a, b) => a.localeCompare(b))
+       if (models.length > 0) process.stdout.write(models.join(EOL) + EOL)
++      // Pela saída de erro, para não atrapalhar quem lê a lista por programa.
++      else process.stderr.write(`Nenhum modelo ligado ainda.${EOL}  ttyai local baixar   um modelo neste computador, sem chave${EOL}  ttyai auth login     com a chave de um provedor${EOL}`)
+     },
+     Effect.catchTag("PluginsNotLoadedError", reportPluginsNotLoaded),
+   ),

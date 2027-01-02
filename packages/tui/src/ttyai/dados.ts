@@ -59,6 +59,8 @@ export const DICAS = [
   "/central mostra uso, conversas, modelos e ferramentas",
   "/permissoes escolhe se a ttyai pergunta antes de agir",
   "/temas troca as cores; /animacoes liga e desliga os efeitos",
+  "/efeito troca o desenho de fundo: chuva, estrelas, brasas e ondas",
+  "ttyai saude, no terminal, examina a instalação",
   "/comecar abre de novo a configuração inicial",
   "/abrir muda de projeto sem sair daqui",
   "/planejar monta o passo a passo sem mexer em nada",

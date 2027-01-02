@@ -1,3 +1,4 @@
+import { proximoEfeito } from "./desenho"
 import { execFileSync } from "node:child_process"
 import os from "node:os"
 import type { ScrollBoxRenderable } from "@opentui/core"
@@ -321,10 +322,18 @@ export default Plugin.define({
               },
             },
             {
+              id: "ttyai.efeito",
+              title: "Trocar o desenho de fundo da tela inicial",
+              group: "Sistema",
+              slash: { name: "efeito", aliases: ["efeitos"] },
+              palette: true,
+              run: () => context.ui.toast.show({ variant: "info", message: proximoEfeito() }),
+            },
+            {
               id: "ttyai.animacoes",
               title: (cfg.data.animations ?? true) ? "Desligar os efeitos" : "Ligar os efeitos",
               group: "Sistema",
-              slash: { name: "animacoes", aliases: ["efeitos"] },
+              slash: { name: "animacoes" },
               palette: true,
               run: () => void cfg.update((r: any) => { r.animations = !(cfg.data.animations ?? true) }),
             },

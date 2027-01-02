@@ -30,8 +30,9 @@ export default Runtime.handler(
       }
 
       log.info(`De ${OPENCODE_VERSION} → ${version}`)
+      if (input.check) return outro("Para instalar: ttyai upgrade")
       const progress = spinner()
-      progress.start("Upgrading...")
+      progress.start("Atualizando")
       yield* updater.upgrade(method, target).pipe(
         Effect.tap(() => Effect.sync(() => progress.stop("Atualização concluída"))),
         Effect.tapCause(() => Effect.sync(() => progress.stop("A atualização falhou", 1))),

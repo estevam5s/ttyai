@@ -69,6 +69,10 @@ const loggedArgs = args.map((arg, index) => {
 const Handlers = Runtime.handlers(Commands, {
   $: () => import("./commands/handlers/default"),
   upgrade: () => import("./commands/handlers/upgrade"),
+  local: () => import("./commands/handlers/ttyai/local"),
+  saude: () => import("./commands/handlers/ttyai/saude"),
+  novidades: () => import("./commands/handlers/ttyai/novidades"),
+  efeitos: () => import("./commands/handlers/ttyai/efeitos"),
   uninstall: () => import("./commands/handlers/uninstall"),
   acp: () => import("./commands/handlers/acp"),
   api: () => import("./commands/handlers/api"),

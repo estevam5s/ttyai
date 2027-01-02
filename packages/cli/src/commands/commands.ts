@@ -94,7 +94,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
   commands: [
     Spec.make("upgrade", {
       description: "Atualiza o ttyai para a versão mais nova ou para uma específica",
-      aliases: ["update"],
+      aliases: ["update", "atualizar"],
       params: {
         target: Argument.String("target").pipe(
           Argument.withDescription("Versão desejada (com ou sem o v na frente)"),
@@ -105,8 +105,16 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           Flag.withDescription("Método de instalação a usar"),
           Flag.optional,
         ),
+        check: Flag.Boolean("check").pipe(
+          Flag.withDescription("Só diz se há versão nova, sem instalar"),
+          Flag.withDefault(false),
+        ),
       },
     }),
+    Spec.make("local", { description: "Modelos que rodam neste computador, sem chave (ttyai local ajuda)" }),
+    Spec.make("saude", { description: "Examina a instalação e diz o que fazer em cada problema (--json)", aliases: ["doctor"] }),
+    Spec.make("novidades", { description: "Mostra o que mudou nesta versão (--todas)" }),
+    Spec.make("efeitos", { description: "Troca o desenho da tela inicial: chuva, estrelas, brasas, ondas ou nenhum" }),
     Spec.make("uninstall", {
       description: "Remove o ttyai e mantém sessões, configuração e estado",
       params: {
